@@ -27,8 +27,6 @@ export interface RelayCall {
 }
 
 const CHAT_ID = /agent-host-session:\/\/ahp-session\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-/** "[Z2 director → owner]": the director's question for the owner. */
-const TO_OWNER = /\[[^\]\n]*(?:→|->)\s*owner\s*\]/i;
 
 /** send_message or create_session, whatever server prefix the host gives the tools. */
 export function relayCall(toolUse: any): RelayCall | undefined {
@@ -70,8 +68,9 @@ export function applyResult(m: RelayMessage, resultText: string): void {
   }
 }
 
+/** "[Z2 director → owner]" as the first line: the director's question for the owner. */
 export function asksOwner(text: string): boolean {
-  return TO_OWNER.test(text);
+  return parseHeader(text)?.to === 'owner';
 }
 
 /**

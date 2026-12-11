@@ -8,8 +8,9 @@ Read, in this order:
    and what the director was allowed to decide.
 2. The messages under `handoff/<phase>/` (numbered, oldest first): step
    prompts, plans, reviews and reports.
-3. `git log` and `git diff` for the phase's commits. Read code by line
-   ranges; do not read whole chats.
+3. `git log <base commit>..HEAD` and `git diff` for the phase's commits (the
+   charter records the base commit). Read code by line ranges; do not read
+   whole chats.
 
 Report, plainly and briefly:
 - **Sound or not**: does the work do what the charter and step prompts asked,
@@ -19,7 +20,9 @@ Report, plainly and briefly:
   rules from the phase rules that were broken.
 - **The director's calls**: decisions that should have gone to the owner,
   conditions without a named risk, review rounds that went nowhere.
-- **What the owner should do next**: eye tests, decisions, fixes, in order.
+- **What the owner should do next**: checks by hand, decisions, fixes, in
+  order.
 
 Change nothing in the project. Save the report as
-`handoff/<phase>/audit-<n>.md` and end your turn with it.
+`handoff/<phase>/audit-<n>.md`, send the director the one line your protocol
+gives, and end your turn.

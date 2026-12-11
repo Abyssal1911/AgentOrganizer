@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { buildBoard } from '../src/board';
+import { asksOwner } from '../src/relay/messages';
 import { mirror } from '../src/relay/mirror';
 import { Charter, relayEntries, relayViews } from '../src/relay/view';
 import { ChatLog } from '../src/transcripts';
@@ -94,6 +95,12 @@ test('the owner\'s answer ends the wait', () => {
   const d = director();
   d.ingest(JSON.stringify(prompt('b) 1.5 m/s')) + '\n');
   assert.equal(d.stats.waitingForOwner, false);
+});
+
+test('the owner header counts only on a reply\'s first line', () => {
+  assert.equal(asksOwner('[Z2 director → owner]\n1. How fast should zombies walk?'), true);
+  assert.equal(asksOwner('The protocol says: first the header `[<phase> director → owner]`, then questions.'), false);
+  assert.equal(asksOwner('Done.\n[Z2 director → owner]'), false);
 });
 
 test('a relay phase: both ends on the board, charter, steps and alerts', () => {
