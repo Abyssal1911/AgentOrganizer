@@ -79,7 +79,8 @@ async function installHooks(project: string): Promise<string> {
     `Install the phase relay's hooks in ${SETTINGS}?`,
     {
       modal: true,
-      detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, merge, rebase, clean, reset --hard and branch deletion, and project edits by the director or auditor.\n\n`
+      detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, pull, merge, rebase, clean, reset --hard, branch deletion, checkout -- . and restore ., edits of the organizer, git's files and other phases' handoff, and project edits by the director or auditor.\n\n`
+        + `After every shell call (${commands.post}):\ntells a relay chat what the call changed that its role may not change.\n\n`
         + `When a chat stops (${commands.stop}):\ntells a relay chat past ${Math.round(limit / 1000)}k tokens, once, to hand over.\n\n`
         + 'Your other chats and the rest of the file are left as they are.',
     },

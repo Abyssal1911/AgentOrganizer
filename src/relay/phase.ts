@@ -1,13 +1,14 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { phaseOf } from '../classify';
 
 /** The roles of a phase relay. */
 export type AgentRole = 'director' | 'developer' | 'auditor';
 
-/** A phase name as a folder name. */
-export function safePhase(phase: string): string {
-  return phase.trim().replace(/[^A-Za-z0-9_.-]/g, '-');
+/** The folder of a phase, under handoff/ and the scratch folder: Z2b and U1c-fix use their phase's Z2 and U1. */
+export function phaseFolder(phase: string): string {
+  return phaseOf(phase).replace(/[^A-Za-z0-9_.-]/g, '-');
 }
 
 /** Where agents put throwaway copies and probes, outside the project. */

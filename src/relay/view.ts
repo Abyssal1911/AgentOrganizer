@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { phaseOf } from '../classify';
 import { Board, ChatCard } from '../board';
-import { safePhase } from './phase';
+import { phaseFolder } from './phase';
 import { ChatStats } from '../transcripts';
 import { RelayMessage } from './messages';
 
@@ -92,7 +92,7 @@ export function relayEntries(board: Board, chats: ChatStats[]): RelayEntry[] {
 
 /** The phase's charter, read from handoff/<phase>/charter.md. */
 export function readCharter(project: string, phase: string): Charter {
-  const file = `handoff/${safePhase(phase)}/charter.md`;
+  const file = `handoff/${phaseFolder(phase)}/charter.md`;
   let text: string;
   try {
     text = fs.readFileSync(path.join(project, file), 'utf8');

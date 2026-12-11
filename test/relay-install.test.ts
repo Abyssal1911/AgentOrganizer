@@ -61,6 +61,7 @@ test('the hooks join the settings without disturbing the rest', () => {
   assert.deepEqual(next.hooks.PreToolUse[0], mine);
   assert.equal(next.hooks.PreToolUse[1].hooks[0].command, commands.pre);
   assert.equal(next.hooks.Stop[0].hooks[0].command, commands.stop);
+  assert.deepEqual(next.hooks.PostToolUse, [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: commands.post }] }]);
   assert.deepEqual(withHooks(next, commands), next, 'running the setup again changes nothing');
 });
 

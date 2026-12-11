@@ -17,6 +17,7 @@ const LIB_DIR = `${ORGANIZER_DIR}/lib`;
 const HOOK_MARK = 'agent-organizer';
 /** The tools the hard rules look at. */
 const GUARDED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit';
+const SHELL_HOOK_TOOLS = 'Bash|PowerShell';
 
 export interface FileChange {
   /** Relative to the project, with forward slashes. */
@@ -55,22 +56,23 @@ export function hookLibrary(srcRoot: string, project: string): FileChange[] {
 }
 
 /** The hook commands for a project; forward slashes work in every shell Claude Code uses. */
-export function hookCommands(project: string, limitTokens: number): { pre: string; stop: string } {
+export function hookCommands(project: string, limitTokens: number): { pre: string; post: string; stop: string } {
   const script = path.join(project, LIB_DIR, 'relay', 'hooks.js').replace(/\\/g, '/');
-  return { pre: `node "${script}" pre`, stop: `node "${script}" stop ${limitTokens}` };
+  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${limitTokens}` };
 }
 
 /**
  * The settings with the relay's hooks in place of any earlier ones of the
  * organizer; everything else is kept as it was.
  */
-export function withHooks(settings: Record<string, any>, commands: { pre: string; stop: string }): Record<string, any> {
+export function withHooks(settings: Record<string, any>, commands: ReturnType<typeof hookCommands>): Record<string, any> {
   const hooks: Record<string, any[]> = { ...(settings.hooks ?? {}) };
   const ours = (entry: any) => (entry?.hooks ?? []).some((h: any) => String(h?.command ?? '').includes(HOOK_MARK));
   const add = (event: string, entry: object) => {
     hooks[event] = [...(hooks[event] ?? []).filter(e => !ours(e)), entry];
   };
   add('PreToolUse', { matcher: GUARDED_TOOLS, hooks: [{ type: 'command', command: commands.pre }] });
+  add('PostToolUse', { matcher: SHELL_HOOK_TOOLS, hooks: [{ type: 'command', command: commands.post }] });
   add('Stop', { hooks: [{ type: 'command', command: commands.stop }] });
   return { ...settings, hooks };
 }

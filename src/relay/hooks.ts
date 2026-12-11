@@ -4,15 +4,20 @@ import * as os from 'os';
 import * as path from 'path';
 import { detect } from '../classify';
 import { JsonlTail } from '../jsonl';
+import { isInside } from '../paths';
 import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
-import { guard } from './guard';
-import { AgentRole, safePhase, scratchDir } from './phase';
+import { changedFiles, snapshot, Snapshot } from './changes';
+import { guard, GuardContext, isProtected, SHELL_TOOLS } from './guard';
+import { AgentRole, phaseFolder, scratchDir } from './phase';
 
 /**
  * The phase relay's hooks, run by Claude Code in the project's VS Code chats
  * (the setup command installs them in .claude/settings.local.json):
- *   pre          PreToolUse: the phase's hard rules (guard.ts) for relay chats.
+ *   pre          PreToolUse: the phase's hard rules (guard.ts) for relay chats,
+ *                and a snapshot before each shell call (changes.ts).
+ *   post         PostToolUse: tells the chat what its shell call changed that
+ *                its role may not change.
  *   stop <limit> Stop: a relay chat past the size limit is told, once, to hand over.
  * A relay chat carries a relay tag in its first message, or checked in with
  * one at the start of a reply; the owner's other chats are left alone.
@@ -24,6 +29,7 @@ export interface HookInput {
   cwd?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
+  tool_use_id?: string;
   stop_hook_active?: boolean;
 }
 
@@ -40,6 +46,10 @@ interface Scan {
 }
 
 const STATE_DIR = path.join(os.tmpdir(), 'agent-organizer', 'hooks');
+/** Snapshots kept for shell calls whose post hook has not run; older ones are removed. */
+const MAX_SNAPSHOTS = 20;
+/** Changed files named in a report; the rest are counted. */
+const MAX_NAMED = 10;
 
 /**
  * The chat's relay role and phase: from the tag in its first message, or the
@@ -98,19 +108,77 @@ export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat |
   return scan.chat;
 }
 
-/** The reason to block a tool call, or undefined. */
+function guardContext(chat: RelayChat, input: HookInput, project: string): GuardContext {
+  return {
+    role: chat.role,
+    project,
+    scratch: scratchDir(project, phaseFolder(chat.phase)),
+    memory: path.join(path.dirname(input.transcript_path), 'memory'),
+    handoff: path.join(project, 'handoff', phaseFolder(chat.phase)),
+  };
+}
+
+/** The reason to block a tool call, or undefined. A shell call that goes ahead gets a snapshot for postToolUse. */
 export function preToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
   const chat = relayChat(input.transcript_path, stateDir);
   if (!chat || !input.tool_name) {
     return undefined;
   }
-  return guard({
-    role: chat.role,
-    project,
-    scratch: scratchDir(project, safePhase(chat.phase)),
-    memory: path.join(path.dirname(input.transcript_path), 'memory'),
-    handoff: path.join(project, 'handoff', safePhase(chat.phase)),
-  }, input.tool_name, input.tool_input ?? {});
+  const reason = guard(guardContext(chat, input, project), input.tool_name, input.tool_input ?? {});
+  if (!reason && SHELL_TOOLS.has(input.tool_name)) {
+    saveSnapshot(stateDir, snapshotFile(input, stateDir), snapshot(project, chat.role !== 'developer'));
+  }
+  return reason;
+}
+
+/**
+ * What a shell call changed that its chat's role may not change, told to the
+ * chat: the organizer's and git's files for every role; for the director and
+ * auditor, also the project outside its handoff folder. Another chat working
+ * at the same time shows up too, so the report says how to tell.
+ */
+export function postToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
+  const chat = relayChat(input.transcript_path, stateDir);
+  if (!chat || !SHELL_TOOLS.has(input.tool_name ?? '')) {
+    return undefined;
+  }
+  const file = snapshotFile(input, stateDir);
+  let before: Snapshot;
+  try {
+    before = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.rmSync(file, { force: true });
+  } catch {
+    return undefined;
+  }
+  const ctx = guardContext(chat, input, project);
+  const changed = changedFiles(before, snapshot(project, chat.role !== 'developer'), f => isInside(path.join(project, f), ctx.handoff));
+  if (!changed.length) {
+    return undefined;
+  }
+  const named = changed.slice(0, MAX_NAMED).join(', ') + (changed.length > MAX_NAMED ? ` and ${changed.length - MAX_NAMED} more` : '');
+  const rule = changed.some(f => f !== 'HEAD' && isProtected(ctx, path.join(project, f)))
+    ? "no role changes the organizer's hooks and texts or git's files"
+    : `the ${chat.role} changes nothing in the project outside handoff/${phaseFolder(chat.phase)}/`;
+  return `Agent Organizer, for your information: while your last shell call ran, these changed in the project: ${named}. `
+    + 'Another chat (the developer, for example) may have changed them; if your call did not, ignore this. '
+    + `If it did: ${rule}, so tell the ${chat.role === 'director' ? 'owner' : 'director'} what changed.`;
+}
+
+function snapshotFile(input: HookInput, stateDir: string): string {
+  return path.join(stateDir, `snap-${(input.tool_use_id || input.session_id).replace(/[^\w-]/g, '_')}.json`);
+}
+
+/** Saves a snapshot, and removes the oldest when post hooks never ran for them. */
+function saveSnapshot(stateDir: string, file: string, snap: Snapshot): void {
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(snap));
+  const others = fs.readdirSync(stateDir)
+    .filter(name => name.startsWith('snap-') && path.join(stateDir, name) !== file)
+    .map(name => ({ name, time: fs.statSync(path.join(stateDir, name)).mtimeMs }))
+    .sort((a, b) => b.time - a.time);
+  for (const old of others.slice(MAX_SNAPSHOTS - 1)) {
+    fs.rmSync(path.join(stateDir, old.name), { force: true });
+  }
 }
 
 /** The instruction to hand over, for a relay chat past the limit that was not told yet. */
@@ -153,6 +221,11 @@ function main(): void {
         // Exit code 2 blocks the call and shows the reason to the chat.
         process.stderr.write(reason);
         process.exitCode = 2;
+      }
+    } else if (mode === 'post') {
+      const reason = postToolUse(input, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+      if (reason) {
+        process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }
     } else if (mode === 'stop') {
       const reason = stop(input, Number(limit) || 250000);

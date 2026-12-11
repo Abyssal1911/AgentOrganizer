@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { excludeHandoffFromGit, safePhase } from './phase';
+import { excludeHandoffFromGit, phaseFolder } from './phase';
 import { RelayEntry } from './view';
 
 const INDEX = 'relay-index.json';
@@ -24,7 +24,7 @@ export function mirror(project: string, entries: RelayEntry[]): Map<string, stri
     byPhase.set(e.phase, [...(byPhase.get(e.phase) ?? []), e]);
   }
   for (const [phase, list] of byPhase) {
-    const folder = safePhase(phase);
+    const folder = phaseFolder(phase);
     const dir = path.join(project, 'handoff', folder);
     const indexFile = path.join(dir, INDEX);
     const index = readIndex(indexFile);
