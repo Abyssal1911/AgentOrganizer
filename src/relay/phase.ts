@@ -27,3 +27,33 @@ export function excludeHandoffFromGit(project: string): void {
     fs.appendFileSync(exclude, `${current.endsWith('\n') || !current ? '' : '\n'}/handoff/\n`);
   }
 }
+
+/** Why the relay of a phase is stopped for the owner, written by the extension for the hooks. */
+export interface RelayStop {
+  step: string;
+  reason: string;
+}
+
+/** In the phase's scratch folder, where the hooks of every chat of the phase find it. */
+export function stopFile(project: string, phase: string): string {
+  return path.join(scratchDir(project, phaseFolder(phase)), 'relay-stop.json');
+}
+
+export function readStop(project: string, phase: string): RelayStop | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(stopFile(project, phase), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Records a stop, keeping the first reason while the same step stays stopped; undefined lifts it. */
+export function writeStop(project: string, phase: string, stop: RelayStop | undefined): void {
+  const file = stopFile(project, phase);
+  if (!stop) {
+    fs.rmSync(file, { force: true });
+  } else if (readStop(project, phase)?.step !== stop.step) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(stop));
+  }
+}

@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { approvalConflicts, hookCommands, hookLibrary, templateChanges, withHooks, writeChanges } from '../src/relay/install';
+import { hookCommands, hookHealth, hookLibrary, ruleConflicts, templateChanges, withHooks, writeChanges } from '../src/relay/install';
 
 const root = path.join(__dirname, '..', '..');
 
@@ -61,7 +61,14 @@ test('the hooks join the settings without disturbing the rest', () => {
   assert.deepEqual(next.hooks.PreToolUse[0], mine);
   assert.equal(next.hooks.PreToolUse[1].hooks[0].command, commands.pre);
   assert.equal(next.hooks.Stop[0].hooks[0].command, commands.stop);
-  assert.deepEqual(next.hooks.PostToolUse, [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: commands.post }] }]);
+  assert.equal(next.hooks.PostToolUse.length, 1);
+  assert.equal(next.hooks.PostToolUse[0].hooks[0].command, commands.post);
+  // Both tool hooks see the shell, the edit tools and the agent host's chat tools (named mcp__host__..., probe A2c 4).
+  for (const entry of [next.hooks.PreToolUse[1], next.hooks.PostToolUse[0]]) {
+    const matcher = new RegExp(`^(?:${entry.matcher})$`);
+    assert.deepEqual(['Bash', 'PowerShell', 'Edit', 'mcp__host__send_message', 'mcp__host__create_session', 'Read', 'mcp__host__list_sessions'].map(t => matcher.test(t)),
+      [true, true, true, true, true, false, false]);
+  }
   assert.deepEqual(withHooks(next, commands), next, 'running the setup again changes nothing');
 });
 
@@ -78,8 +85,72 @@ test('rules that make the developer wait for the owner are listed', () => {
     ].join('\n'));
     const note = path.join(dir, 'approval-before-changes.md');
     fs.writeFileSync(note, 'Before creating any file, present a brief plan and wait for approval.\n');
-    assert.deepEqual(approvalConflicts([claude, note, path.join(dir, 'missing.md')], dir).map(c => `${c.file}:${c.line}`),
-      ['CLAUDE.md:2', 'CLAUDE.md:3', 'approval-before-changes.md:1']);
+    assert.deepEqual(ruleConflicts([claude, note, path.join(dir, 'missing.md')], dir).map(c => `${c.kind} ${c.file}:${c.line}`),
+      ['approval CLAUDE.md:2', 'approval CLAUDE.md:3', 'approval approval-before-changes.md:1']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hook health: missing, stale or up to date, against the extension\'s own copy', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-health-'));
+  const src = path.join(root, 'out', 'src');
+  const settingsFile = path.join(project, '.claude', 'settings.local.json');
+  const writeSettings = (s: object) => fs.writeFileSync(settingsFile, JSON.stringify(s));
+  try {
+    assert.equal(hookHealth(src, project, 250000).state, 'none');
+    writeChanges(project, templateChanges(path.join(root, 'templates'), project));
+    assert.equal(hookHealth(src, project, 250000).state, 'missing');
+
+    writeChanges(project, hookLibrary(src, project));
+    const current = withHooks({ permissions: { allow: ['Bash(npm test)'] } }, hookCommands(project, 250000));
+    writeSettings(current);
+    assert.deepEqual(hookHealth(src, project, 250000), { state: 'ok', text: 'Hooks up to date.' });
+
+    // v0.6.0's settings: no PostToolUse hook.
+    const { PostToolUse, ...old } = current.hooks;
+    assert.ok(PostToolUse);
+    writeSettings({ ...current, hooks: old });
+    assert.equal(hookHealth(src, project, 250000).state, 'stale');
+    writeSettings(current);
+    assert.equal(hookHealth(src, project, 300000).state, 'stale', 'the size limit changed since setup');
+
+    fs.appendFileSync(path.join(project, '.claude/agent-organizer/lib/relay/guard.js'), '\n// older copy\n');
+    assert.equal(hookHealth(src, project, 250000).state, 'stale');
+    writeChanges(project, hookLibrary(src, project));
+    fs.rmSync(path.join(project, '.claude/agent-organizer/lib/relay/hooks.js'));
+    assert.equal(hookHealth(src, project, 250000).state, 'missing');
+
+    writeChanges(project, hookLibrary(src, project));
+    writeSettings({ permissions: {} });
+    assert.equal(hookHealth(src, project, 250000).state, 'missing');
+    fs.writeFileSync(settingsFile, '{ not json');
+    assert.equal(hookHealth(src, project, 250000).state, 'missing');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("rules that give the owner a chat's job are listed: the memory notes of a project run by hand", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-setup-'));
+  try {
+    // Lines from ZombieRTS2's memory notes director-chat-role and remind-fresh-dev-chat, with near-misses around them.
+    const role = path.join(dir, 'director-chat-role.md');
+    fs.writeFileSync(role, [
+      "They run a director/advisor chat (reviews the developer chat's plans and reports, writes step prompts) and a developer chat (builds one approved step at a time). All decisions go through the owner.",
+      '- Change nothing in the repo; every repo edit goes through the developer chat.',
+      '- Never open game or editor windows; the owner does all visual testing.',
+      "- Review from the developer's latest message as pasted; never read the developer's whole session.",
+      '- When a phase ends, tell the owner to start a fresh director chat.',
+    ].join('\n'));
+    const fresh = path.join(dir, 'remind-fresh-dev-chat.md');
+    fs.writeFileSync(fresh, [
+      "Every time I give the owner a prompt for a new step, remind them to paste it into a fresh developer chat, not the previous step's chat.",
+      'A reply within the same step goes to the same developer chat.',
+    ].join('\n'));
+    assert.deepEqual(ruleConflicts([role, fresh], dir).map(c => `${c.kind} ${c.file}:${c.line}`), [
+      'role director-chat-role.md:1', 'role director-chat-role.md:4', 'role director-chat-role.md:5', 'role remind-fresh-dev-chat.md:1',
+    ]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

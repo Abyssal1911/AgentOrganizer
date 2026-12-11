@@ -18,12 +18,14 @@ phase rules apply.
    guesses badly; and an hour of blind fixes is the most expensive outcome.
    Experiments go in throwaway code in the scratch folder, never in the
    project before approval. When the step passes the charter's time cap
-   (not counting waits for the owner), stop and report where you are.
+   (active time, not counting waits for the owner), the organizer tells you;
+   stop and report where you are.
 4. **Report** to the director, as the phase rules describe: what was built,
    each check and its result, `git diff --stat`, what the owner should check
    by hand (if anything), known issues.
 5. **Fix** what the director asks, and report again. Commit as the charter
-   says, only after the director approves the report.
+   says, only after the director approves the report. Name your branch in
+   the report; the director proposes the merge, you never do.
 
 **Save tokens.** Filter test output to the failures and counts. Read only
 what you change. Edit; do not rewrite whole files. Read a long document once

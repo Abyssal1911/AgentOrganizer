@@ -6,3 +6,6 @@ docs/**
 tsconfig.json
 .gitignore
 node_modules/**
+handoff/**
+.claude/**
+*.vsix

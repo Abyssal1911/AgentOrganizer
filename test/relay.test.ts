@@ -126,7 +126,7 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
 
   const draft: Charter = { status: 'draft', line: 'draft', rounds: 1, file: 'handoff/Z2/charter.md' };
   const now = Date.parse('2026-12-11T12:00:00Z');
-  const view = relayViews(board, entries, new Map(), () => draft, 250000, now).get('Z2')!;
+  const view = relayViews(board, entries, new Map(), () => draft, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!;
   assert.deepEqual(view.steps, [{ title: 'Z2 developer: Z2a', sent: 2 }]);
   assert.deepEqual(view.lines.map(l => l.summary), ['Step Z2a: spawn points. Read .claude/agent-organizer/developer.md first.', 'Approved, with one test first.', 'Also add a test.', 'Plan: add SpawnPoints.cs.', 'Report: built.']);
   assert.deepEqual(view.links, { dir: ['Z2 developer: Z2a'], dev: ['Z2 director'] });
@@ -137,7 +137,7 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
   ]);
   // One review round allowed: two plans and reports are the most a step may send without a stop.
   const approved: Charter = { ...draft, status: 'approved' };
-  assert.equal(relayViews(board, entries, new Map(), () => approved, 250000, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
+  assert.equal(relayViews(board, entries, new Map(), () => approved, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
 });
 
 test('messages are mirrored once, numbered after what the folder holds', () => {

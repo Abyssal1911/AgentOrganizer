@@ -47,12 +47,14 @@ when the step needs them, each with the risk it guards:
 ## Review rounds and caps
 Approve a plan or report, or ask for specific changes. The charter sets how
 many rounds one plan or report may take (default 3); one more is a stop for
-the owner. It also sets a time cap per step (default 3 hours from the step
-prompt; the clock pauses while the step waits for the owner): check the
-clock (`date -u`) whenever a message arrives, and stop for the owner once a
-step passes it. A developer that works past the cap without a message is
-told by its own text to stop and report; until then the owner sees it on
-the board as working or stalled.
+the owner. It also sets a time cap per step (default 3 hours of active
+time from the step prompt; time when no chat of the phase works, such as a
+wait for the owner, does not count) and may set a cost cap. The organizer
+keeps both clocks and shows them on the board. When one is reached it stops
+the relay: it tells every chat of the phase once, blocks your messages to
+other chats and your new chats, and shows the owner a Resume button. Then
+take the developer's report of where it stands and stop for the owner; go
+on only after the owner has resumed the relay and answered you.
 
 ## Stopping for the owner
 Stop for everything on the stop list in the phase rules. Ask with numbered
@@ -64,5 +66,10 @@ run's planned end.
 ## The end of a run
 When you approve the last report of a run, tell the owner: what was built,
 the owner checks that waited for this stop, and that the merge is theirs.
+Propose the merge for the board's Merge button: write
+`handoff/<phase>/merge-proposal.json` with exactly
+`{ "branch": "<the step's branch>", "target": "<the branch to merge into>", "message": "<one line>" }`,
+from the developer's last approved report. The organizer refuses anything
+more; only the owner's click runs it.
 Call the auditor at the end of the phase (and mid-phase when you judge it
 useful or the charter asks).

@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { detect, phaseOf } from '../src/classify';
 import { handoverPrompt, postToolUse, preToolUse, relayChat, stop } from '../src/relay/hooks';
+import { stopFile, writeStop } from '../src/relay/phase';
 import { readCharter } from '../src/relay/view';
 
 const project = path.resolve('/work/game');
@@ -174,3 +175,62 @@ test('snapshots whose call never reports back do not pile up', () => {
   }
 });
 
+
+test('the hook places chats by both header formats: v0.6.0 (phase only) and with the step code', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const state = path.join(dir, 'state');
+  try {
+    const old = transcript(dir, 'old', '[A2 director → developer] reply-to: agent-host-session://ahp-session/5bd640dd-d5e5-43e3-a4f6-ea4ddea0a89b\nYou are the developer of step A2b.');
+    const coded = transcript(dir, 'new', '[A2 director → developer A2c] reply-to: agent-host-session://ahp-session/abc\nStep A2c.');
+    const auditor = transcript(dir, 'aud', '[A2 director → auditor 2] reply-to: agent-host-session://ahp-session/abc\nAudit 2.');
+    const named = transcript(dir, 'named', '[Sandbox director → developer s1] reply-to: x\nBuild it.');
+    assert.deepEqual(relayChat(old, state), { role: 'developer', phase: 'A2' });
+    assert.deepEqual(relayChat(coded, state), { role: 'developer', phase: 'A2' });
+    assert.deepEqual(relayChat(auditor, state), { role: 'auditor', phase: 'A2' });
+    assert.deepEqual(relayChat(named, state), { role: 'developer', phase: 'Sandbox' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stopped relay: the director may not message or create chats, and each chat is told once', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const state = path.join(dir, 'state');
+  const repo = path.join(dir, `stop-${process.pid}`);
+  try {
+    fs.mkdirSync(repo);
+    const director = transcript(dir, 'dir', '[Z2 director]\nYou are the director of phase Z2.');
+    const developer = transcript(dir, 'dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a');
+    const call = (file: string, session: string, tool_name: string) => {
+      const input = { session_id: session, transcript_path: file, tool_name, tool_input: { session: 'x', message: 'y' }, tool_use_id: `${session}-${tool_name}` };
+      return { pre: preToolUse(input, repo, state), post: postToolUse(input, repo, state) };
+    };
+    assert.deepEqual(call(director, 'd', 'mcp__host__send_message'), { pre: undefined, post: undefined });
+
+    writeStop(repo, 'Z2', { step: 'Z2a', reason: 'Step Z2a has run 3h 1m of active time, past its 3-hour cap.' });
+    assert.match(readFileSync(stopFile(repo, 'Z2')), /Z2a/);
+    const send = call(director, 'd', 'mcp__host__send_message');
+    assert.match(send.pre ?? '', /^Blocked by the Agent Organizer: Step Z2a has run 3h 1m .* The relay is stopped for the owner/);
+    assert.match(send.post ?? '', /The relay is stopped for the owner\. Stop for the owner/);
+    assert.match(call(director, 'd', 'mcp__host__create_session').pre ?? '', /relay is stopped/);
+    assert.equal(call(director, 'd', 'Bash').post, undefined, 'told once');
+    const dev = call(developer, 'v', 'mcp__host__send_message');
+    assert.equal(dev.pre, undefined, 'the developer still reports to the director');
+    assert.match(dev.post ?? '', /report where you are to the director/);
+    assert.equal(call(developer, 'v', 'Edit').post, undefined, 'told once');
+
+    // The extension keeps the first reason while the same step stays stopped; Resume removes the file.
+    writeStop(repo, 'Z2', { step: 'Z2a', reason: 'Step Z2a has run 3h 9m of active time, past its 3-hour cap.' });
+    assert.match(readFileSync(stopFile(repo, 'Z2')), /3h 1m/);
+    writeStop(repo, 'Z2', undefined);
+    assert.equal(fs.existsSync(stopFile(repo, 'Z2')), false);
+    assert.equal(call(director, 'd', 'mcp__host__send_message').pre, undefined);
+  } finally {
+    writeStop(repo, 'Z2', undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function readFileSync(file: string): string {
+  return fs.readFileSync(file, 'utf8');
+}

@@ -4,9 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { excludeHandoffFromGit } from './phase';
 import { projectSlug } from '../store';
-import { approvalConflicts, Conflict, FileChange, hookCommands, hookLibrary, ruleFiles, templateChanges, withHooks, writeChanges } from './install';
-
-const SETTINGS = '.claude/settings.local.json';
+import { Conflict, FileChange, hookCommands, hookLibrary, ruleConflicts, ruleFiles, SETTINGS_FILE as SETTINGS, templateChanges, withHooks, writeChanges } from './install';
 
 /**
  * "Agent Organizer: Set up project for phase relay": copies the templates and
@@ -19,7 +17,9 @@ export async function setUpRelay(ctx: vscode.ExtensionContext, projectsRoot: str
   if (!project) {
     return;
   }
-  const templates = templateChanges(ctx.asAbsolutePath('templates'), project);
+  const config = vscode.workspace.getConfiguration('agentOrganizer');
+  const defaults = { stepHours: config.get<number>('stepHours', 3), stepsPerRun: config.get<number>('stepsPerRun', 3) };
+  const templates = templateChanges(ctx.asAbsolutePath('templates'), project, defaults);
   const edited = templates.filter(t => t.state === 'changed');
   let keep = new Set<string>();
   if (edited.length) {
@@ -42,7 +42,7 @@ export async function setUpRelay(ctx: vscode.ExtensionContext, projectsRoot: str
 
   const hooks = await installHooks(project);
   const memory = path.join(projectsRoot, projectSlug(project), 'memory');
-  const conflicts = approvalConflicts(ruleFiles(project, memory), project);
+  const conflicts = ruleConflicts(ruleFiles(project, memory), project);
   const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: report(project, files, [...keep], hooks, conflicts) });
   await vscode.window.showTextDocument(doc, { preview: true });
 }
@@ -79,8 +79,8 @@ async function installHooks(project: string): Promise<string> {
     `Install the phase relay's hooks in ${SETTINGS}?`,
     {
       modal: true,
-      detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, pull, merge, rebase, clean, reset --hard, branch deletion, checkout -- . and restore ., edits of the organizer, git's files and other phases' handoff, and project edits by the director or auditor.\n\n`
-        + `After every shell call (${commands.post}):\ntells a relay chat what the call changed that its role may not change.\n\n`
+      detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, pull, merge, rebase, clean, reset --hard, branch deletion, checkout -- . and restore ., edits of the organizer, git's files and other phases' handoff, and project edits by the director or auditor; while the relay is stopped for you (a time or cost cap), the director's messages to other chats.\n\n`
+        + `After every tool call (${commands.post}):\ntells a relay chat what its shell call changed that its role may not change, and, once, that the relay is stopped for you.\n\n`
         + `When a chat stops (${commands.stop}):\ntells a relay chat past ${Math.round(limit / 1000)}k tokens, once, to hand over.\n\n`
         + 'Your other chats and the rest of the file are left as they are.',
     },
@@ -110,9 +110,12 @@ function report(project: string, files: FileChange[], kept: string[], hooks: str
     '',
     '## Project rules that conflict with the relay',
   ];
+  const approval = conflicts.filter(c => c.kind === 'approval');
+  const role = conflicts.filter(c => c.kind === 'role');
   if (!conflicts.length) {
     lines.push('', 'None found.');
-  } else {
+  }
+  if (approval.length) {
     lines.push(
       '',
       'These lines make the developer wait for your own approval. In a relay, the director approves plans and reports',
@@ -120,7 +123,18 @@ function report(project: string, files: FileChange[], kept: string[], hooks: str
       'Nothing was changed. If you want the relay to run, add a line to the project\'s rules such as:',
       '"In a phase relay, the director\'s approval under an approved charter counts as mine."',
       '',
-      ...conflicts.map(c => `- \`${c.file}:${c.line}\`: ${c.text}`),
+      ...approval.map(c => `- \`${c.file}:${c.line}\`: ${c.text}`),
+    );
+  }
+  if (role.length) {
+    lines.push(
+      '',
+      'These lines give you a job the relay\'s chats do themselves: deciding within the charter, opening fresh chats,',
+      'carrying messages between chats. Memory notes load into every chat, relay chats included, so a director',
+      'following these would stop for you where the relay runs on. Nothing was changed. If you want the relay to run,',
+      'add to each such note: "Not in a phase relay: there the charter and the relay texts decide."',
+      '',
+      ...role.map(c => `- \`${c.file}:${c.line}\`: ${c.text}`),
     );
   }
   return lines.join('\n') + '\n';

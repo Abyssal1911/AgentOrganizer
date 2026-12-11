@@ -48,8 +48,9 @@ test commands); where the two differ on who approves a plan, this file wins
    2. Any change to the charter, or to the scope and plan documents it names.
    3. A correctness check that still fails after the developer's measured fix.
    4. More review rounds on one plan or report than the charter allows.
-   5. A cost cap, or a step's time cap, reached (the clock pauses while the
-      step waits for the owner); a chat that must hand over but cannot.
+   5. A cost cap, or a step's time cap, reached (the clock counts active
+      time, so it pauses while the step waits for the owner; the organizer
+      checks both and stops the relay); a chat that must hand over but cannot.
    6. The end of a run. Owner checks (eye tests, merges, any check by the
       owner's hand) wait for it unless the charter marks one "stop here".
       Merges and pushes are always the owner's.
@@ -61,4 +62,6 @@ test commands); where the two differ on who approves a plan, this file wins
 8. **The owner keeps git's shared history.** Commit as the charter's "Who
    commits" says, and only after the report is approved; never push, pull,
    merge, rebase, reset --hard, clean, `checkout -- .`, `restore .` or delete
-   a branch. A hook blocks the usual forms.
+   a branch. A hook blocks the usual forms. The owner merges with the Agent
+   Organizer's Merge button (the director's proposal, a merge commit, only
+   on the owner's click, nothing pushed) or by hand.

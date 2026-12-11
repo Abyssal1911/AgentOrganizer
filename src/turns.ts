@@ -31,9 +31,11 @@ export class TurnState {
    * a chat started without a tag enters its phase with it.
    */
   checkIn = '';
+  /** The chat's turns, oldest first; the open turn has no end yet. */
+  readonly busy: { from: number; to?: number }[] = [];
   private askId?: string;
 
-  user(content: unknown, prompt: string): void {
+  user(content: unknown, prompt: string, at = NaN): void {
     for (const c of Array.isArray(content) ? content : []) {
       if (c?.type === 'tool_result') {
         this.turnOpen = true;
@@ -46,9 +48,10 @@ export class TurnState {
       this.turnOpen = !INTERRUPTED.test(prompt);
       this.askingOwner = false;
     }
+    this.mark(at);
   }
 
-  assistant(message: any): void {
+  assistant(message: any, at = NaN): void {
     for (const c of Array.isArray(message?.content) ? message.content : []) {
       if (c?.type === 'tool_use' && c.name === 'AskUserQuestion') {
         this.askingOwner = true;
@@ -61,6 +64,21 @@ export class TurnState {
       this.turnOpen = true;
     } else if (TURN_ENDS.has(reason)) {
       this.turnOpen = false;
+    }
+    this.mark(at);
+  }
+
+  /** Opens or closes a busy interval when the turn opened or closed at this row. */
+  private mark(at: number): void {
+    const last = this.busy.at(-1);
+    const open = !!last && last.to === undefined;
+    if (Number.isNaN(at) || open === this.turnOpen) {
+      return;
+    }
+    if (this.turnOpen) {
+      this.busy.push({ from: at });
+    } else {
+      last!.to = at;
     }
   }
 }

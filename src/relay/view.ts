@@ -5,6 +5,8 @@ import { Board, ChatCard } from '../board';
 import { phaseFolder } from './phase';
 import { ChatStats } from '../transcripts';
 import { RelayMessage } from './messages';
+import { Caps, relayLimits, Resume, StepClock } from './limits';
+import { awaitingReplies, noReplyAlerts } from './replies';
 
 /** A relay message placed on the board: its phase and both ends. */
 export interface RelayEntry {
@@ -42,6 +44,10 @@ export interface Charter {
   line?: string;
   /** Review rounds allowed per plan or report. */
   rounds: number;
+  /** The caps the charter names; an absent one falls back to the owner's setting (none for cost). */
+  stepHours?: number;
+  stepsPerRun?: number;
+  costUsd?: number;
   /** Relative to the project. */
   file: string;
 }
@@ -50,6 +56,8 @@ export interface Alert {
   /** stop: the owner is needed; warn: worth a look. */
   level: 'stop' | 'warn';
   text: string;
+  /** The relay is stopped for the owner, who may resume it from the board. */
+  resumable?: boolean;
 }
 
 export interface RelayView {
@@ -60,6 +68,18 @@ export interface RelayView {
   alerts: Alert[];
   /** Per card id: the titles of the chats it exchanged messages with. */
   links: Record<string, string[]>;
+  caps: Caps;
+  clock?: StepClock;
+  /** Why the relay is stopped for the owner, if it is. */
+  stop?: string;
+}
+
+/** The owner's settings the relay view applies. */
+export interface RelaySettings {
+  limitTokens: number;
+  noReplyMs: number;
+  stepHours: number;
+  stepsPerRun: number;
 }
 
 const DEFAULT_ROUNDS = 3;
@@ -101,7 +121,16 @@ export function readCharter(project: string, phase: string): Charter {
   }
   const line = /^\s*Status:\s*(.+)$/im.exec(text)?.[1].trim();
   const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
-  return { status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file };
+  return {
+    status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file,
+    stepHours: number(/time cap[^:\n]*:\s*(\d+(?:\.\d+)?)\s*h/i.exec(text)?.[1]),
+    stepsPerRun: number(/steps per run[^:\n]*:\s*(\d+)/i.exec(text)?.[1]),
+    costUsd: number(/cost cap[^:\n]*:\s*\$\s*(\d+(?:\.\d+)?)/i.exec(text)?.[1]),
+  };
+}
+
+function number(text: string | undefined): number | undefined {
+  return text === undefined ? undefined : Number(text);
 }
 
 /** The relay view of every phase that has relay messages or a charter. */
@@ -110,8 +139,9 @@ export function relayViews(
   entries: RelayEntry[],
   files: Map<string, string>,
   charterOf: (phase: string) => Charter,
-  limitTokens: number,
+  settings: RelaySettings,
   now = Date.now(),
+  resumes: Record<string, Resume> = {},
 ): Map<string, RelayView> {
   const views = new Map<string, RelayView>();
   for (const group of board.phases) {
@@ -121,10 +151,18 @@ export function relayViews(
       continue;
     }
     const cards = Object.values(group.columns).flat();
+    awaitingReplies(cards, mine);
     const steps = group.columns.developer.map(dev => ({
       title: dev.title,
       sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled).length,
     }));
+    // The charter's caps win: the chats read the charter, not the settings.
+    const caps: Caps = {
+      stepHours: charter.stepHours ?? settings.stepHours,
+      stepsPerRun: charter.stepsPerRun ?? settings.stepsPerRun,
+      costUsd: charter.costUsd,
+    };
+    const { clock, stop } = relayLimits(group, caps, resumes[group.name], now);
     views.set(group.name, {
       charter,
       lines: mine.map(e => ({
@@ -138,8 +176,15 @@ export function relayViews(
         file: files.get(e.message.key),
       })),
       steps,
-      alerts: alerts(cards, mine, charter, steps, limitTokens, now),
+      alerts: [
+        ...(stop ? [{ level: 'stop' as const, text: `${stop} The relay is stopped for you.`, resumable: true }] : []),
+        ...alerts(cards, mine, charter, steps, settings.limitTokens, now),
+        ...noReplyAlerts(cards, now, settings.noReplyMs),
+      ],
       links: links(mine),
+      caps,
+      clock,
+      stop,
     });
   }
   return views;

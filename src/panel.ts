@@ -4,23 +4,29 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { ChatCard, Override } from './board';
 import { detect, phaseName, Role, ROLES } from './classify';
+import { mergeBranch, mergeProposal } from './merge';
 import { Notifier } from './notify';
 import { handoverPrompt } from './relay/hooks';
-import { ORGANIZER_DIR } from './relay/install';
+import { hookHealth, ORGANIZER_DIR } from './relay/install';
+import { Resume } from './relay/limits';
+import { RelaySettings } from './relay/view';
 import { listedProjects } from './store';
 import { VsCodeChat, VsCodeTitles } from './titles';
 import { ProjectWatch } from './watch';
 
 const OVERRIDES_KEY = 'agentOrganizer.overrides';
+/** Per project path (lower case), per phase: the step the owner let go on after a stop. */
+const RESUMES_KEY = 'agentOrganizer.resumes';
 const PROJECT_KEY = 'agentOrganizer.project';
 const POLL_MS = 2000;
 const TITLES_MS = 15000;
 
 type FromWebview =
-  | { type: 'ready' | 'setupRelay' | 'copyDirectorPrompt' | 'openSettings' }
+  | { type: 'ready' | 'setupRelay' | 'copyDirectorPrompt' | 'openSettings' | 'merge' }
   | { type: 'project'; path: string }
   | { type: 'copy' | 'open' | 'edit' | 'copyHandover'; id: string }
-  | { type: 'openFile'; file: string };
+  | { type: 'openFile'; file: string }
+  | { type: 'resume'; phase: string };
 
 /**
  * The Board view. Every listed project is read in the background, so the
@@ -85,13 +91,14 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       force = true;
     }
     const overrides = this.ctx.globalState.get<Record<string, Override>>(OVERRIDES_KEY, {});
-    const limitTokens = config.get<number>('limitTokens', 250000);
+    const resumes = this.ctx.globalState.get<Record<string, Record<string, Resume>>>(RESUMES_KEY, {});
+    const settings = relaySettings(config);
     let changed = force;
-    for (const w of this.watches.values()) {
-      changed = w.update(this.titleMap, overrides, limitTokens, force) || changed;
+    for (const [key, w] of this.watches) {
+      changed = w.update(this.titleMap, overrides, settings, resumes[key] ?? {}, force) || changed;
     }
     if (changed) {
-      this.notifier.update([...this.watches.values()].map(w => ({ label: w.project.label, cards: w.cards() })), limitTokens);
+      this.notifier.update([...this.watches.values()].map(w => ({ label: w.project.label, cards: w.cards(), phases: w.board.phases })), settings);
       this.render();
     }
   }
@@ -102,14 +109,17 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
     }
     const config = vscode.workspace.getConfiguration('agentOrganizer');
     const selected = this.selected();
+    const settings = relaySettings(config);
     void this.view.webview.postMessage({
       type: 'board',
       board: selected?.board,
       projects: [...this.watches.values()].map(w => ({ path: w.project.path, label: w.project.label })),
       selected: selected?.project.path,
       setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
+      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens),
+      merge: selected && mergeProposal(selected.project.path),
       warnTokens: config.get<number>('warnTokens', 150000),
-      limitTokens: config.get<number>('limitTokens', 250000),
+      ...settings,
     });
   }
 
@@ -144,8 +154,19 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
           await vscode.window.showTextDocument(vscode.Uri.file(path.resolve(selected.project.path, m.file)), { preview: true });
         }
         return;
+      case 'merge':
+        await this.merge(selected);
+        return;
+      case 'resume':
+        await this.resume(selected, m.phase);
+        return;
     }
-    const card = selected?.cards().find(c => c.id === m.id);
+    await this.onCardMessage(m, selected);
+  }
+
+  /** A card's buttons. */
+  private async onCardMessage(m: FromWebview, selected: ProjectWatch | undefined): Promise<void> {
+    const card = 'id' in m ? selected?.cards().find(c => c.id === m.id) : undefined;
     if (!selected || !card) {
       return;
     }
@@ -185,6 +206,48 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       return;
     }
     void vscode.window.showInformationMessage('Director prompt copied. Paste it into a new chat in the project.');
+  }
+
+  /** The Merge button: runs the director's checked proposal only on the owner's click, after a confirmation, and shows what happened. */
+  private async merge(selected: ProjectWatch | undefined): Promise<void> {
+    const plan = selected && mergeProposal(selected.project.path)?.plan;
+    if (!selected || !plan) {
+      return;
+    }
+    const answer = await vscode.window.showWarningMessage(
+      `Merge ${plan.branch} into ${plan.target}?`,
+      {
+        modal: true,
+        detail: `The director's proposal. Makes a merge commit on ${plan.target} in ${selected.project.label}, with the message:
+${plan.message}
+
+`
+          + `The project's folder stays as it is, and nothing is pushed.`
+          + (plan.uncommitted ? `\n\n${plan.uncommitted} uncommitted file(s) are not part of the merge.` : ''),
+      },
+      'Merge',
+    );
+    if (answer !== 'Merge') {
+      return;
+    }
+    const result = mergeBranch(selected.project.path, plan);
+    await (result.ok ? vscode.window.showInformationMessage(result.text) : vscode.window.showErrorMessage(result.text, { modal: true }));
+    this.render();
+  }
+
+  /** The owner lets a stopped relay go on: the current step gets a fresh time cap and may finish over the cost cap. */
+  private async resume(selected: ProjectWatch | undefined, phase: string): Promise<void> {
+    const view = selected?.board.phases.find(p => p.name === phase)?.relay;
+    if (!selected || !view?.clock) {
+      return;
+    }
+    const all = { ...this.ctx.globalState.get<Record<string, Record<string, Resume>>>(RESUMES_KEY, {}) };
+    const key = selected.project.path.toLowerCase();
+    all[key] = { ...all[key], [phase]: { step: view.clock.step, at: Date.now() } };
+    await this.ctx.globalState.update(RESUMES_KEY, all);
+    this.tick(true);
+    void vscode.window.showInformationMessage(`Relay of phase ${phase} resumed: step ${view.clock.step} gets a fresh ${view.caps.stepHours}-hour cap. `
+      + 'Tell the director in its chat that it may go on.');
   }
 
   private async copyHandover(card: ChatCard): Promise<void> {
@@ -258,10 +321,20 @@ function html(webview: vscode.Webview, media: vscode.Uri): string {
 <body>
 <div id="app"><p class="muted">Reading chats...</p></div>
 <script nonce="${nonce}" src="${uri('common.js')}"></script>
+<script nonce="${nonce}" src="${uri('status.js')}"></script>
 <script nonce="${nonce}" src="${uri('relay.js')}"></script>
 <script nonce="${nonce}" src="${uri('board.js')}"></script>
 </body>
 </html>`;
+}
+
+function relaySettings(config: vscode.WorkspaceConfiguration): RelaySettings {
+  return {
+    limitTokens: config.get<number>('limitTokens', 250000),
+    noReplyMs: config.get<number>('noReplyMinutes', 10) * 60000,
+    stepHours: config.get<number>('stepHours', 3),
+    stepsPerRun: config.get<number>('stepsPerRun', 3),
+  };
 }
 
 export function projectsRoot(): string {

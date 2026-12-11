@@ -9,7 +9,7 @@ import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
 import { changedFiles, snapshot, Snapshot } from './changes';
 import { guard, GuardContext, isProtected, SHELL_TOOLS } from './guard';
-import { AgentRole, phaseFolder, scratchDir } from './phase';
+import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
 
 /**
  * The phase relay's hooks, run by Claude Code in the project's VS Code chats
@@ -50,6 +50,8 @@ const STATE_DIR = path.join(os.tmpdir(), 'agent-organizer', 'hooks');
 const MAX_SNAPSHOTS = 20;
 /** Changed files named in a report; the rest are counted. */
 const MAX_NAMED = 10;
+/** The agent host's tools that message or create chats, whatever server prefix they carry. */
+const CHAT_TOOLS = /(^|__)(send_message|create_session)$/;
 
 /**
  * The chat's relay role and phase: from the tag in its first message, or the
@@ -98,8 +100,8 @@ export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat |
       tag = checkInLine(r.message?.content);
     }
     const found = tag ? detect(tag) : undefined;
-    if (found?.tagged && found.role !== 'other' && found.step) {
-      scan.chat = { role: found.role, phase: found.step };
+    if (found?.tagged && found.role !== 'other' && found.phase) {
+      scan.chat = { role: found.role, phase: found.phase };
       break;
     }
   }
@@ -124,11 +126,48 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
   if (!chat || !input.tool_name) {
     return undefined;
   }
+  const stopped = chat.role === 'director' && CHAT_TOOLS.test(input.tool_name) ? readStop(project, chat.phase) : undefined;
+  if (stopped) {
+    return `Blocked by the Agent Organizer: ${stopped.reason} The relay is stopped for the owner: stop for the owner as `
+      + '.claude/agent-organizer/relay-protocol.md says. The owner resumes the relay from the Agent Organizer board.';
+  }
   const reason = guard(guardContext(chat, input, project), input.tool_name, input.tool_input ?? {});
   if (!reason && SHELL_TOOLS.has(input.tool_name)) {
     saveSnapshot(stateDir, snapshotFile(input, stateDir), snapshot(project, chat.role !== 'developer'));
   }
   return reason;
+}
+
+/** What the chat is told after a tool call: that the relay stopped (once), and what its shell call changed. */
+export function postToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
+  const chat = relayChat(input.transcript_path, stateDir);
+  if (!chat) {
+    return undefined;
+  }
+  const parts = [
+    stopNotice(chat, input, project, stateDir),
+    SHELL_TOOLS.has(input.tool_name ?? '') ? shellReport(chat, input, project, stateDir) : undefined,
+  ].filter(Boolean);
+  return parts.length ? parts.join('\n\n') : undefined;
+}
+
+/** The relay stopped for the owner (a time or cost cap): told once to each chat of the phase. */
+function stopNotice(chat: RelayChat, input: HookInput, project: string, stateDir: string): string | undefined {
+  const stopped = readStop(project, chat.phase);
+  if (!stopped) {
+    return undefined;
+  }
+  const key = createHash('sha1').update(JSON.stringify(stopped)).digest('hex').slice(0, 12);
+  const marker = path.join(stateDir, `told-stop-${input.session_id.replace(/[^\w-]/g, '_')}-${key}`);
+  if (fs.existsSync(marker)) {
+    return undefined;
+  }
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(marker, '');
+  const what = chat.role === 'director'
+    ? 'Stop for the owner as .claude/agent-organizer/relay-protocol.md says; the owner resumes the relay from the Agent Organizer board.'
+    : 'Stop work now, report where you are to the director, and end your turn.';
+  return `Agent Organizer: ${stopped.reason} The relay is stopped for the owner. ${what}`;
 }
 
 /**
@@ -137,11 +176,7 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
  * auditor, also the project outside its handoff folder. Another chat working
  * at the same time shows up too, so the report says how to tell.
  */
-export function postToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
-  if (!chat || !SHELL_TOOLS.has(input.tool_name ?? '')) {
-    return undefined;
-  }
+function shellReport(chat: RelayChat, input: HookInput, project: string, stateDir: string): string | undefined {
   const file = snapshotFile(input, stateDir);
   let before: Snapshot;
   try {

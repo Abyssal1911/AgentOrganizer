@@ -1,17 +1,7 @@
 // @ts-check
 const CACHE_TTL_MS = 5 * 60 * 1000;
-/** A turn with no new transcript line for this long may be stuck, or waiting for a tool approval. */
-const STALL_MS = 10 * 60 * 1000;
 /** The status strip shows chats active within this window. */
 const RECENT_MS = 24 * 3600 * 1000;
-/** Strip groups, most urgent first. */
-const STATUSES = [
-  { key: 'waiting', label: 'Waiting for you', hint: 'The chat asked you something. Open it and answer there.' },
-  { key: 'handover', label: 'Needs hand-over', hint: 'Past the size limit. Copy the hand-over prompt and paste it into the chat.' },
-  { key: 'working', label: 'Working', hint: 'Mid-turn: thinking, or running a tool.' },
-  { key: 'stalled', label: 'Stalled?', hint: 'Mid-turn, but nothing new for 10 minutes: a long command, or a tool waiting for your approval in the chat.' },
-  { key: 'idle', label: 'Idle', hint: 'Turn finished; nothing pending.' },
-];
 
 /** @type {any} */
 let state;
@@ -95,7 +85,24 @@ function header(/** @type {any} */ board) {
   const setup = button(state.setUp ? 'Update relay files' : 'Set up phase relay', () => vscode.postMessage({ type: 'setupRelay' }));
   setup.title = 'Copies the relay templates and hooks into this project, and lists project rules that conflict with the relay.';
   tools.append(prompt, setup);
+  const plan = state.merge?.plan;
+  if (state.merge) {
+    const merge = button(plan ? `Merge ${plan.branch} into ${plan.target}…` : 'Merge (refused)', () => vscode.postMessage({ type: 'merge' }));
+    merge.disabled = !plan;
+    merge.title = plan
+      ? `The director's proposal (${state.merge.file}). Makes a merge commit on ${plan.target}, after you confirm; nothing is pushed. On a conflict nothing changes and the files are listed.`
+      : state.merge.refused;
+    tools.append(merge);
+  }
   bar.append(titleRow, legend, tools);
+  if (state.hooks?.state === 'missing' || state.hooks?.state === 'stale') {
+    const hooks = el('div', `relay-alert ${state.hooks.state === 'missing' ? 'stop' : 'warn'}`, state.hooks.text);
+    hooks.title = 'The hooks enforce the relay's hard rules in its chats. A hook that cannot run lets every call through silently.';
+    bar.append(hooks);
+  }
+  if (state.merge?.refused) {
+    bar.append(el('div', 'relay-alert warn', state.merge.refused));
+  }
   return bar;
 }
 
@@ -110,7 +117,7 @@ function statusStrip(/** @type {any} */ board) {
     return strip;
   }
   for (const s of STATUSES) {
-    const group = cards.filter(c => statusOf(c, now) === s.key);
+    const group = cards.filter(c => statusOf(c, now, state.limitTokens, state.noReplyMs) === s.key);
     if (!group.length) {
       continue;
     }
@@ -127,19 +134,6 @@ function statusStrip(/** @type {any} */ board) {
     strip.append(row);
   }
   return strip;
-}
-
-function statusOf(/** @type {any} */ c, /** @type {number} */ now) {
-  if (c.waitingForOwner) {
-    return 'waiting';
-  }
-  if (c.contextNow >= state.limitTokens) {
-    return 'handover';
-  }
-  if (c.turnOpen) {
-    return now - (c.lastAt ?? 0) > STALL_MS ? 'stalled' : 'working';
-  }
-  return 'idle';
 }
 
 function phaseSection(/** @type {any} */ phase) {
@@ -184,7 +178,7 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
 
   const meta = el('div', 'meta');
   if (c.step) {
-    meta.append(el('span', 'chip', c.step));
+    meta.append(el('span', 'chip', /^\d+$/.test(c.step) ? `audit ${c.step}` : c.step));
   }
   if (c.role === 'other' || !c.phase) {
     meta.append(el('span', 'muted', c.role));

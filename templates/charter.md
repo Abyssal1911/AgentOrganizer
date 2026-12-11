@@ -36,6 +36,11 @@ scope and plan documents whose change is a stop; phase-specific stops. -->
 - Review rounds per plan or report: 3
 - Cost cap: <none | $...>
 - Time cap per step: 3 hours
+<!-- The organizer reads "Steps per run", the cost cap and the time cap from
+this file; they win over its settings, which only give the defaults written
+here at setup. The time cap counts active time (a wait for the owner does
+not count). At either cap the relay stops until the owner resumes it on the
+board. Write the cost cap as a dollar amount, for example "$50". -->
 
 ## The owner wants to see
 - Owner checks: <none | which, after which run>

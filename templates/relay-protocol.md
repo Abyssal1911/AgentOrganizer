@@ -12,6 +12,15 @@ one "stop here". Throwaway copies and probes go in the scratch folder,
 `agent-organizer/<project folder>/<phase>/` in the system's temp folder
 (Node's `os.tmpdir()`; a blocked write names the full path).
 
+The organizer checks the charter's caps: a step's time cap (active time,
+when at least one chat of the phase is working) and the phase's cost cap.
+When one is reached, the relay stops for the owner: a hook tells each chat
+of the phase once; the developer and auditor stop and report where they are
+to the director; the director's messages to other chats and its new chats
+are blocked, and it stops for the owner. The owner resumes the relay with
+the board's Resume button, which gives the current step a fresh time cap
+and lets it finish over the cost cap; the next step is checked again.
+
 ## Your place in the organizer
 Every chat enters the Agent Organizer, under its phase, by a tag: the
 director by its check-in line `[<phase> director]` at the start of a reply
@@ -22,14 +31,23 @@ phase's hooks do not apply to it.
 ## Every message
 - **First line, the header:**
   `[<phase> <from> → <to>] reply-to: <your chat link>`
-  for example `[Z2 developer → director] reply-to: agent-host-session://ahp-session/1f0c...`.
+  where the chat doing a step carries its step code after its role, and an
+  auditor its number: `[Z2 director → developer Z2a] reply-to: ...`,
+  `[Z2 developer Z2a → director] reply-to: agent-host-session://ahp-session/1f0c...`,
+  `[Z2 director → auditor 2] reply-to: ...`. The director carries none.
   Get your own link once with `get_current_session` and reuse it. The
-  organizer places chats on its board and mirrors every message into
-  `handoff/<phase>/` from this line, so keep it exact.
+  organizer places chats on its board, shows each card's step and mirrors
+  every message into `handoff/<phase>/` from this line, so keep it exact. A
+  later message whose header carries a new code, or a prompt starting
+  "Step <code>:", moves that chat's card to the new step.
 - **Send** with `send_message`: `session` is the other chat's link,
   `delivery: "queue"`. Never `steer`; steering is the owner's.
 - **Then end your turn.** The reply arrives as your next message. Do not poll
-  the other chat; if a reply never comes, the organizer shows it to the owner.
+  the other chat. When a chat ends its turn without answering a message, the
+  organizer shows "No reply" to the owner after its no-reply time (10
+  minutes by default). A message needs no reply, and raises nothing, when
+  you sent it while waiting for the owner, or when you message another chat
+  after it (you moved on, as after approving a step's last report).
 
 ## Who talks to whom
 - The **director** creates the step and audit chats and talks to all of them.
@@ -74,7 +92,8 @@ When your chat grows past the size limit, a hook tells you to hand over:
    exact next action, files to read. Save it as
    `handoff/<phase>/handover-<role>-<n>.md`, with the next free number.
 2. Create your successor with `create_session` as above, with the header
-   `[<phase> <role> → <role>] reply-to: <your link>` and "You continue as the
+   `[<phase> <role> → <role>] reply-to: <your link>` (with your code after
+   each role, if you carry one) and "You continue as the
    <role>; read the charter and <handover file> first".
 3. Tell every chat you talk to the new link, with the usual header.
 4. End your turn and send nothing more.

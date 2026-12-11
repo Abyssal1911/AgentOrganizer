@@ -1,6 +1,7 @@
 import { editOf, FileEdit } from './edits';
 import { JsonlTail } from './jsonl';
 import { costOf, Usage, zeroUsage } from './pricing';
+import { promptStep } from './classify';
 import { RelayLog, RelayMessage } from './relay/messages';
 import { TurnState } from './turns';
 
@@ -46,6 +47,10 @@ export interface ChatStats {
   askingOwner: boolean;
   /** A tag the chat wrote at the start of a reply, such as "[Z2 director]". */
   checkIn: string;
+  /** Each prompt that opened a new step ("Step X:", or a relay header with a new code), oldest first. */
+  stepStarts: { step: string; at: number }[];
+  /** The chat's turns, oldest first; the open turn has no end yet. */
+  busy: { from: number; to?: number }[];
 }
 
 interface Call {
@@ -75,7 +80,7 @@ export class ChatLog {
     this.stats = {
       id, file, firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
       totals: zeroUsage(), costUsd: 0, lastReply: '', changes: noChanges(),
-      relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '',
+      relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '', stepStarts: [], busy: [],
     };
   }
 
@@ -115,6 +120,7 @@ export class ChatLog {
       if (prompt && !this.stats.firstPrompt) {
         this.stats.firstPrompt = prompt;
       }
+      this.stepStart(prompt, at);
       const edit = r.toolUseResult && typeof r.cwd === 'string' ? editOf(r.toolUseResult, r.cwd) : undefined;
       if (edit) {
         const key = edit.file.toLowerCase();
@@ -124,11 +130,18 @@ export class ChatLog {
         this.fileEdits.set(key, total);
       }
       this.relay.user(r.message?.content, promptText(r.message?.content), edit);
-      this.turn.user(r.message?.content, promptText(r.message?.content));
+      this.turn.user(r.message?.content, promptText(r.message?.content), at);
     } else if (r.type === 'assistant' && r.message?.model !== '<synthetic>') {
       this.relay.assistant(r.message?.content, at);
-      this.turn.assistant(r.message);
+      this.turn.assistant(r.message, at);
       this.ingestAssistant(r.message, at);
+    }
+  }
+
+  private stepStart(prompt: string, at: number): void {
+    const step = prompt ? promptStep(prompt) : undefined;
+    if (step && !Number.isNaN(at) && step !== this.stats.stepStarts.at(-1)?.step) {
+      this.stats.stepStarts.push({ step, at });
     }
   }
 
@@ -176,7 +189,7 @@ export class ChatLog {
     this.fileEdits.clear();
     this.relay = new RelayLog(this.stats.id);
     this.turn = new TurnState();
-    Object.assign(this.stats, { firstPrompt: '', firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
+    Object.assign(this.stats, { firstPrompt: '', stepStarts: [], firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
   }
 
   private summarize(): void {
@@ -204,6 +217,7 @@ export class ChatLog {
     s.turnOpen = this.turn.turnOpen;
     s.askingOwner = this.turn.askingOwner;
     s.checkIn = this.turn.checkIn;
+    s.busy = this.turn.busy;
     s.lastReply = this.replyParts.join('\n\n');
     const byFile = [...this.fileEdits.values()].sort((a, b) => b.added + b.removed - a.added - a.removed);
     s.changes = {
