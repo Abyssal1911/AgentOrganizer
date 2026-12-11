@@ -58,3 +58,36 @@ test('an auditor\'s number is not a step of the phase', () => {
   assert.deepEqual(board.phases[0].columns.auditor.map(c => c.id), ['aud']);
   assert.deepEqual(board.phases[0].steps, ['Z2a']);
 });
+
+test('a card\'s title: the owner\'s, else role, phase and step, else VS Code\'s, never blank', () => {
+  const vs = (title: string, titleSource: string) => ({ title, titleSource, archived: false });
+  const board = buildBoard([
+    chat('renamed', '[A2 director → developer A2f] reply-to: x', 1, 2),
+    chat('auto', '[A2 director → developer A2e] reply-to: x', 1, 2),
+    chat('successor', '[A2 developer A2c → developer A2c] reply-to: x', 1, 2),
+    chat('old', '[A2 director → developer] reply-to: x\nYou are the developer of step A2a.', 1, 2),
+    chat('aud', '[A2 director → auditor 2] reply-to: x', 1, 2),
+    chat('dir', '[A2 director] Planning.', 1, 2),
+    chat('u1dev', 'Step U1d: long routes', 3, 9),
+    chat('u1dir', 'You are the director/advisor', 3, 8),
+    chat('bare', '', 1, 2),
+    chat('other', 'Install godot', 1, 2),
+  ], new Map([
+    ['renamed', vs('My dev chat', 'user')],
+    ['auto', vs('Long routes on big maps', 'auto')],
+    ['successor', vs('A2 developer: A2c (2)', 'agent')],
+    ['old', vs('A2 developer: A2a', 'agent')],
+    ['u1dir', vs('ZombieRTS2 development update', 'auto')],
+    ['other', vs('Install Godot and set up Git repo', 'auto')],
+  ]), {});
+  const cards = [...board.unsorted, ...board.phases.flatMap(p => Object.values(p.columns).flat())];
+  const title = (id: string) => cards.find(c => c.id === id)!;
+  assert.deepEqual(['renamed', 'auto', 'successor', 'old', 'aud', 'dir', 'u1dev', 'u1dir', 'bare', 'other'].map(id => title(id).title), [
+    'My dev chat', 'A2 developer: A2e', 'A2 developer: A2c (2)', 'A2 developer: A2a', 'A2 auditor 2', 'A2 director',
+    'U1 developer: U1d', 'U1 director', 'bare', 'Install Godot and set up Git repo',
+  ]);
+  // VS Code's own title, for matching a card to the chat list, only where it differs.
+  assert.deepEqual(['auto', 'u1dir', 'renamed', 'old'].map(id => title(id).vscodeTitle),
+    ['Long routes on big maps', 'ZombieRTS2 development update', undefined, undefined]);
+  assert.ok(cards.every(c => c.title && !c.title.includes('undefined')));
+});

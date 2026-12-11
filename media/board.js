@@ -126,7 +126,7 @@ function statusStrip(/** @type {any} */ board) {
     label.title = s.hint;
     row.append(label);
     for (const c of group) {
-      const pill = button(c.phase ? `${c.phase} ${c.role}: ${c.title}` : c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
+      const pill = button(c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
       pill.className = 'status-pill';
       pill.title = `${s.hint}\nClick to open the chat.`;
       row.append(pill);
@@ -172,9 +172,7 @@ function phaseSection(/** @type {any} */ phase) {
 function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {string[] | undefined} */ links) {
   const level = c.contextNow >= state.limitTokens ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
   const box = el('div', `card ${level}${c.archived ? ' archived' : ''}`);
-  const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
-  title.title = c.title;
-  box.append(title);
+  box.append(...cardHead(c, number));
 
   const meta = el('div', 'meta');
   if (c.step) {
@@ -251,6 +249,18 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   }
   box.append(actions);
   return box;
+}
+
+/** The card's title and, beneath it, its task in less than a sentence; none when the chat gave no task. */
+function cardHead(/** @type {any} */ c, /** @type {string} */ number) {
+  const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
+  title.title = c.vscodeTitle ? `${c.title}\nIn VS Code's chat list: ${c.vscodeTitle}` : c.title;
+  if (!c.task) {
+    return [title];
+  }
+  const task = el('div', 'task muted', c.task.line);
+  task.title = c.task.full;
+  return [title, task];
 }
 
 /** A developer the director let work past the size limit, with what it last told the director. */

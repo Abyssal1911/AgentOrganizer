@@ -4,6 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 export interface VsCodeChat {
   title?: string;
+  /** Who set the title: "auto" (VS Code), "agent" (a chat tool); anything else is taken as the owner's rename (untested guess). */
+  titleSource?: string;
   archived: boolean;
   /** The id VS Code opens the chat by: agent-host-session://ahp-session/<chatId>. */
   chatId?: string;
@@ -68,13 +70,13 @@ function readOne(Db: typeof DatabaseSync, file: string): { sessionId?: string; c
     db = new Db(file, { readOnly: true });
     const rows = db.prepare(
       `select key, value from session_metadata where turn_id is null
-       and key in ('customTitle', 'defaultChatProviderData', 'isArchived')`,
+       and key in ('customTitle', 'customTitleSource', 'defaultChatProviderData', 'isArchived')`,
     ).all() as { key: string; value: string }[];
     const kv = new Map(rows.map(r => [r.key, r.value]));
     const provider = JSON.parse(kv.get('defaultChatProviderData') ?? '{}');
     return {
       sessionId: provider.sdkSessionId,
-      chat: { title: kv.get('customTitle') || undefined, archived: kv.get('isArchived') === 'true' },
+      chat: { title: kv.get('customTitle') || undefined, titleSource: kv.get('customTitleSource'), archived: kv.get('isArchived') === 'true' },
     };
   } catch {
     return { chat: { archived: false } };

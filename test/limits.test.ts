@@ -116,8 +116,11 @@ test('the charter\'s caps are read in both wordings; absent ones are left to the
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [undefined, undefined]);
     write('Status: approved\n- Cost cap: $1,500\n- Time cap: 90 minutes\n');
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [1500, 1.5]);
+    write('# Phase Z2 charter\n\nStatus: approved\n\n## Goal\nZombies that **wander**. Then more.\n');
+    assert.equal(readCharter(dir, 'Z2').goal?.line, 'Zombies that wander');
     write('Status: approved\n- Cost cap: 50 dollars\n- Time cap: none\n');
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [50, null]);
+    assert.equal(readCharter(dir, 'Z2').goal, undefined);
     const board = buildBoard([chat('dev', '[Z2 director → developer Z2a] reply-to: x', [{ from: t0, to: t0 + 10 * hour }])], new Map(), {});
     const settings = { limitTokens: 250000, noReplyMs: 10 * min, stepHours: 3, stepsPerRun: 3 };
     const views = relayViews(board, [], new Map(), () => readCharter(dir, 'Z2'), settings, t0 + 10 * hour);

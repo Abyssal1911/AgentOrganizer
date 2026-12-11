@@ -3,6 +3,7 @@ import * as path from 'path';
 import { phaseOf } from '../classify';
 import { Board, ChatCard } from '../board';
 import { phaseFolder } from './phase';
+import { clip, Task, taskOf } from '../task';
 import { ChatStats } from '../transcripts';
 import { RelayMessage } from './messages';
 import { Caps, relayLimits, Resume, StepClock } from './limits';
@@ -45,6 +46,8 @@ export interface Charter {
   line?: string;
   /** Review rounds allowed per plan or report. */
   rounds: number;
+  /** The first sentence of the charter's "Goal" section: the directors' task. */
+  goal?: Task;
   /** The caps the charter names; an absent one falls back to the owner's setting (none for cost); null is "none". */
   stepHours?: number | null;
   stepsPerRun?: number;
@@ -124,6 +127,7 @@ export function readCharter(project: string, phase: string): Charter {
   const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
   return {
     status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file,
+    goal: taskOf(/^#+\s*goal\b.*\n([\s\S]*?)(?=^#|(?![\s\S]))/im.exec(text)?.[1] ?? ''),
     stepHours: cap(/time cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^([\d,]+(?:\.\d+)?)\s*(h|hours?|m|mins?|minutes?)\b/i, m => number(m[1])! / (/^m/i.test(m[2]) ? 60 : 1)),
     stepsPerRun: number(/steps per run[^:\n]*:\s*(\d+)/i.exec(text)?.[1]),
     costUsd: cap(/cost cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^\$\s*([\d,]+(?:\.\d+)?)|^([\d,]+(?:\.\d+)?)\s*(?:dollars?|usd)\b/i, m => number(m[1] ?? m[2])!),
@@ -163,6 +167,9 @@ export function relayViews(
     const cards = Object.values(group.columns).flat();
     awaitingReplies(cards, mine);
     exemptions(cards, mine);
+    for (const director of group.columns.director) {
+      director.task = charter.goal ?? director.task;
+    }
     const steps = group.columns.developer.map(dev => ({
       title: dev.title,
       sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled).length,
@@ -252,7 +259,7 @@ function end(card: ChatCard | undefined, headerRole: string | undefined, chatId:
 function summary(text: string): string {
   const body = text.split('\n').slice(/^\s*\[[^\]]*\]/.test(text) ? 1 : 0);
   const line = body.find(l => l.trim())?.trim() ?? '';
-  return line.length > 120 ? line.slice(0, 117) + '...' : line;
+  return clip(line, 120);
 }
 
 function allCards(board: Board): ChatCard[] {

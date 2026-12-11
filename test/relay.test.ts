@@ -138,6 +138,11 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
   // One review round allowed: two plans and reports are the most a step may send without a stop.
   const approved: Charter = { ...draft, status: 'approved' };
   assert.equal(relayViews(board, entries, new Map(), () => approved, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
+  // The director's task is the phase's goal, from the charter; the developer keeps its own.
+  const developerTask = board.phases[0].columns.developer[0].task;
+  relayViews(board, entries, new Map(), () => ({ ...approved, goal: { line: 'Zombies for Z2', full: 'Zombies for Z2.' } }), { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now);
+  assert.equal(board.phases[0].columns.director[0].task?.line, 'Zombies for Z2');
+  assert.equal(board.phases[0].columns.developer[0].task, developerTask);
 });
 
 test('messages are mirrored once, numbered after what the folder holds', () => {

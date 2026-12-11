@@ -110,3 +110,19 @@ test('each prompt that opens a step is recorded with its time; a repeat of the s
     { step: 'A2d', at: Date.parse('2026-12-11T10:00:00Z') },
   ]);
 });
+
+test('the task follows each new step\'s prompt, but not a message to a director', () => {
+  const log = new ChatLog('none', 'a');
+  const at = '2026-12-11T08:00:00Z';
+  log.ingest(user('[Z2 director → developer Z2a] reply-to: x\n\n## Goal\nAdd spawn points.', at) + '\n');
+  assert.equal(log.stats.task?.line, 'Add spawn points');
+  log.ingest(user('[Z2 director → developer Z2a] reply-to: x\nPlan approved.', at) + '\n');
+  assert.equal(log.stats.task?.line, 'Add spawn points');
+  log.ingest(user('Step Z2b: zombies that `wander`.', at) + '\n');
+  assert.equal(log.stats.task?.line, 'Zombies that wander');
+
+  const director = new ChatLog('none', 'd');
+  director.ingest([user('You are the director of phase Z2.', at), user('[Z2 developer Z2a → director] reply-to: x\nPlan: add it.', at), ''].join('\n'));
+  assert.equal(director.stats.stepStarts.length, 1);
+  assert.equal(director.stats.task?.line, 'You are the director of phase Z2');
+});

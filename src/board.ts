@@ -4,6 +4,7 @@ import { VsCodeChat } from './titles';
 import type { Exemption } from './relay/exempt';
 import type { RelayView } from './relay/view';
 import { Changes, ChatStats } from './transcripts';
+import { clip, Task } from './task';
 
 export interface Override {
   role?: Role;
@@ -13,6 +14,10 @@ export interface Override {
 export interface ChatCard {
   id: string;
   title: string;
+  /** VS Code's own title for the chat, where the card shows another: it finds the chat in VS Code's list. */
+  vscodeTitle?: string;
+  /** What the chat was asked to do: its latest step prompt's, else its first message's; a relay director's is the phase goal. */
+  task?: Task;
   role: Role;
   /** The step the chat works on now: the latest step prompt, else its first message's. */
   step?: string;
@@ -77,6 +82,7 @@ export function buildBoard(
 ): Board {
   const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id]));
   guessPhases(cards);
+  cards.forEach(card => nameCard(card, titles.get(card.id)));
 
   const phases = new Map<string, PhaseGroup>();
   const unsorted: ChatCard[] = [];
@@ -120,7 +126,8 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
   const role = o?.role ?? found.role;
   return {
     id: s.id,
-    title: vs?.title ?? firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
+    title: firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
+    task: s.task,
     role,
     step: s.stepStarts.at(-1)?.step ?? found.step,
     stepStarts: s.stepStarts,
@@ -169,9 +176,32 @@ function guessPhases(cards: ChatCard[]): void {
   }
 }
 
+/**
+ * The owner's own title wins; else role, phase and step ("A2 developer: A2f", "A2 auditor 2",
+ * "A2 director"); else VS Code's title; else role and phase; else the first line toCard set.
+ */
+function nameCard(card: ChatCard, vs: VsCodeChat | undefined): void {
+  const role = card.phase && card.role !== 'other' ? `${card.phase} ${card.role}` : undefined;
+  // A relay header without a code (the old format) gives the phase as the step.
+  const step = card.role === 'auditor' ? card.step?.match(/^\d+$/)?.[0]
+    : card.role === 'developer' && !(card.inRelay && card.step === card.phase) ? card.step : undefined;
+  const derived = card.role === 'director' ? role : role && step && `${role}${card.role === 'developer' ? ':' : ''} ${step}`;
+  if (vs?.title && vs.titleSource !== 'auto' && vs.titleSource !== 'agent') {
+    card.title = vs.title;
+  } else if (derived) {
+    // A successor's " (2)" keeps it apart from its predecessor.
+    card.title = derived + (/ \(\d+\)$/.exec(vs?.title ?? '')?.[0] ?? '');
+  } else {
+    card.title = vs?.title ?? role ?? card.title;
+  }
+  if (vs?.title && vs.title !== card.title) {
+    card.vscodeTitle = vs.title;
+  }
+}
+
 function firstLine(text: string): string | undefined {
   const line = text.split('\n').find(l => l.trim())?.trim();
-  return line && line.length > 60 ? line.slice(0, 57) + '...' : line;
+  return line && clip(line, 60);
 }
 
 function byStart(a: ChatCard, b: ChatCard): number {
