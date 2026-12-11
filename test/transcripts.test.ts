@@ -95,3 +95,18 @@ test('counts lines changed in the project and when each call was sent', () => {
   // m2 was sent right after the last tool result, not when its reply was written.
   assert.equal(log.stats.lastCallAt, Date.parse('2026-12-11T08:00:45Z'));
 });
+
+test('each prompt that opens a step is recorded with its time; a repeat of the same step is not', () => {
+  const log = new ChatLog('none', 'a');
+  log.ingest([
+    user('[A2 director → developer A2c] reply-to: x\nBuild it.', '2026-12-11T08:00:00Z'),
+    user('[A2 director → developer A2c] reply-to: x\nPlan approved.', '2026-12-11T08:30:00Z'),
+    user('[A2 director → developer] reply-to: x\nReport approved.', '2026-12-11T09:00:00Z'),
+    user('Step A2d: polish.', '2026-12-11T10:00:00Z'),
+    '',
+  ].join('\n'));
+  assert.deepEqual(log.stats.stepStarts, [
+    { step: 'A2c', at: Date.parse('2026-12-11T08:00:00Z') },
+    { step: 'A2d', at: Date.parse('2026-12-11T10:00:00Z') },
+  ]);
+});

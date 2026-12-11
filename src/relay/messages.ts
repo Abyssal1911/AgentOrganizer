@@ -14,6 +14,8 @@ export interface RelayMessage {
   /** The host's id for the message, which a later replace or cancel names. */
   messageId?: string;
   cancelled: boolean;
+  /** Sent while the sender waited for the owner: a holding line that needs no reply. */
+  whileWaiting: boolean;
   /** Lines the sender changed in the project since its previous message. */
   changes: { added: number; removed: number; files: number };
 }
@@ -27,8 +29,6 @@ export interface RelayCall {
 }
 
 const CHAT_ID = /agent-host-session:\/\/ahp-session\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-/** "[Z2 director → owner]": the director's question for the owner. */
-const TO_OWNER = /\[[^\]\n]*(?:→|->)\s*owner\s*\]/i;
 
 /** send_message or create_session, whatever server prefix the host gives the tools. */
 export function relayCall(toolUse: any): RelayCall | undefined {
@@ -51,7 +51,7 @@ export function chatIdOf(link: unknown): string | undefined {
 export function newMessage(key: string, at: number, call: RelayCall, changes: RelayMessage['changes']): RelayMessage {
   return {
     key, at, kind: call.operation === 'create' ? 'create' : 'send', toChatId: call.toChatId,
-    text: call.text, header: parseHeader(call.text), cancelled: false, changes,
+    text: call.text, header: parseHeader(call.text), cancelled: false, whileWaiting: false, changes,
   };
 }
 
@@ -70,8 +70,9 @@ export function applyResult(m: RelayMessage, resultText: string): void {
   }
 }
 
+/** "[Z2 director → owner]" as the first line: the director's question for the owner. */
 export function asksOwner(text: string): boolean {
-  return TO_OWNER.test(text);
+  return parseHeader(text)?.to === 'owner';
 }
 
 /**
@@ -105,6 +106,7 @@ export class RelayLog {
       }
       const { added, removed, files } = this.since;
       const message = newMessage(`${this.chatId}:${c.id}`, at, call, { added, removed, files: files.size });
+      message.whileWaiting = this.waitingForOwner;
       this.since = { added: 0, removed: 0, files: new Set() };
       this.messages.push(message);
       this.pending.set(c.id, { call, message });

@@ -1,19 +1,12 @@
 import * as vscode from 'vscode';
-import { ChatCard } from './board';
-
-/** Chats quiet for longer than this raise nothing: an abandoned question from last week is not news. */
-const RECENT_MS = 24 * 3600 * 1000;
+import { ChatCard, PhaseGroup } from './board';
+import { countText, Event, eventsOf, EventTracker, stopEvents } from './events';
+import { RelaySettings } from './relay/view';
 
 export interface Watched {
   label: string;
   cards: ChatCard[];
-}
-
-interface Event {
-  key: string;
-  card: ChatCard;
-  text: string;
-  kind: 'wait' | 'handover' | 'woken';
+  phases: PhaseGroup[];
 }
 
 /**
@@ -22,7 +15,7 @@ interface Event {
  */
 export class Notifier implements vscode.Disposable {
   private readonly item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  private told = new Set<string>();
+  private tracker = new EventTracker();
 
   constructor(
     private readonly openChat: (card: ChatCard) => Promise<void>,
@@ -31,16 +24,14 @@ export class Notifier implements vscode.Disposable {
     this.item.command = 'agentOrganizer.board.focus';
   }
 
-  update(projects: Watched[], limitTokens: number, now = Date.now()): void {
-    const events = projects.flatMap(p => p.cards
-      .filter(c => now - (c.lastAt ?? 0) < RECENT_MS)
-      .flatMap(c => eventsOf(p.label, c, limitTokens)));
-    const live = new Set(events.map(e => e.key));
-    for (const e of events.filter(e => !this.told.has(e.key))) {
+  update(projects: Watched[], settings: RelaySettings, now = Date.now()): void {
+    const events = projects.flatMap(p => [
+      ...stopEvents(p.label, p.phases, now),
+      ...p.cards.flatMap(c => eventsOf(p.label, c, settings.limitTokens, now, settings.noReplyMs)),
+    ]);
+    for (const e of this.tracker.update(events)) {
       void this.notify(e);
     }
-    // An event that ends and comes back is news again.
-    this.told = live;
     this.showCount(events);
   }
 
@@ -60,34 +51,14 @@ export class Notifier implements vscode.Disposable {
   }
 
   private showCount(events: Event[]): void {
-    const waiting = events.filter(e => e.kind === 'wait');
-    const handovers = events.filter(e => e.kind === 'handover');
-    if (!waiting.length && !handovers.length) {
+    const text = countText(events);
+    if (!text) {
       this.item.hide();
       return;
     }
-    const parts = [
-      waiting.length ? `${waiting.length} waiting for you` : '',
-      handovers.length ? `${handovers.length} to hand over` : '',
-    ].filter(Boolean);
-    this.item.text = `$(bell-dot) ${parts.join(' · ')}`;
-    this.item.tooltip = [...waiting, ...handovers].map(e => e.text).join('\n');
-    this.item.backgroundColor = new vscode.ThemeColor(waiting.length ? 'statusBarItem.errorBackground' : 'statusBarItem.warningBackground');
+    this.item.text = `$(bell-dot) ${text}`;
+    this.item.tooltip = events.filter(e => e.kind !== 'woken').map(e => e.text).join('\n');
+    this.item.backgroundColor = new vscode.ThemeColor(events.some(e => e.kind === 'wait' || e.kind === 'stop') ? 'statusBarItem.errorBackground' : 'statusBarItem.warningBackground');
     this.item.show();
   }
-}
-
-function eventsOf(project: string, c: ChatCard, limitTokens: number): Event[] {
-  const name = `${project}: ${c.title}`;
-  const out: Event[] = [];
-  if (c.waitingForOwner) {
-    out.push({ key: `wait:${c.id}`, card: c, kind: 'wait', text: `${name} waits for your answer.` });
-  }
-  if (c.inRelay && c.contextNow >= limitTokens) {
-    out.push({ key: `handover:${c.id}`, card: c, kind: 'handover', text: `${name} is past the size limit (${Math.round(c.contextNow / 1000)}k) and should hand over.` });
-  }
-  if (c.wokenWhileWaiting) {
-    out.push({ key: `woken:${c.id}:${c.wokenWhileWaiting}`, card: c, kind: 'woken', text: `${name} got a chat message while waiting for you; check it did not act on it.` });
-  }
-  return out;
 }

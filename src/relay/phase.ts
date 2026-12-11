@@ -1,13 +1,14 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { phaseOf } from '../classify';
 
 /** The roles of a phase relay. */
 export type AgentRole = 'director' | 'developer' | 'auditor';
 
-/** A phase name as a folder name. */
-export function safePhase(phase: string): string {
-  return phase.trim().replace(/[^A-Za-z0-9_.-]/g, '-');
+/** The folder of a phase, under handoff/ and the scratch folder: Z2b and U1c-fix use their phase's Z2 and U1. */
+export function phaseFolder(phase: string): string {
+  return phaseOf(phase).replace(/[^A-Za-z0-9_.-]/g, '-');
 }
 
 /** Where agents put throwaway copies and probes, outside the project. */
@@ -24,5 +25,35 @@ export function excludeHandoffFromGit(project: string): void {
   const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
   if (!/^\/?handoff\/?$/m.test(current)) {
     fs.appendFileSync(exclude, `${current.endsWith('\n') || !current ? '' : '\n'}/handoff/\n`);
+  }
+}
+
+/** Why the relay of a phase is stopped for the owner, written by the extension for the hooks. */
+export interface RelayStop {
+  step: string;
+  reason: string;
+}
+
+/** In the phase's scratch folder, where the hooks of every chat of the phase find it. */
+export function stopFile(project: string, phase: string): string {
+  return path.join(scratchDir(project, phaseFolder(phase)), 'relay-stop.json');
+}
+
+export function readStop(project: string, phase: string): RelayStop | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(stopFile(project, phase), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Records a stop, keeping the first reason while the same step stays stopped; undefined lifts it. */
+export function writeStop(project: string, phase: string, stop: RelayStop | undefined): void {
+  const file = stopFile(project, phase);
+  if (!stop) {
+    fs.rmSync(file, { force: true });
+  } else if (readStop(project, phase)?.step !== stop.step) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(stop));
   }
 }

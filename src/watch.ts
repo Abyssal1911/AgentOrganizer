@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 import { Board, buildBoard, Override } from './board';
 import { mirror } from './relay/mirror';
-import { readCharter, relayEntries, relayViews } from './relay/view';
+import { Resume } from './relay/limits';
+import { writeStop } from './relay/phase';
+import { readCharter, relayEntries, RelaySettings, relayViews } from './relay/view';
 import { Project, ProjectStore } from './store';
 import { VsCodeChat } from './titles';
 
@@ -15,7 +17,7 @@ export class ProjectWatch {
   }
 
   /** Reads new transcript lines; rebuilds the board when anything changed, or when forced. Returns true then. */
-  update(titles: Map<string, VsCodeChat>, overrides: Record<string, Override>, limitTokens: number, force: boolean): boolean {
+  update(titles: Map<string, VsCodeChat>, overrides: Record<string, Override>, settings: RelaySettings, resumes: Record<string, Resume>, force: boolean): boolean {
     if (!this.store.refresh() && !force) {
       return false;
     }
@@ -28,9 +30,16 @@ export class ProjectWatch {
     } catch (e) {
       void vscode.window.setStatusBarMessage(`Agent Organizer: could not save relay messages in ${this.project.label} (${e instanceof Error ? e.message : String(e)})`, 10000);
     }
-    const views = relayViews(this.board, entries, files, phase => readCharter(this.project.path, phase), limitTokens);
+    const views = relayViews(this.board, entries, files, phase => readCharter(this.project.path, phase), settings, Date.now(), resumes);
     for (const group of this.board.phases) {
       group.relay = views.get(group.name);
+      const view = group.relay;
+      try {
+        // The hooks of the phase's chats read it: the director may not go on; every chat is told once.
+        writeStop(this.project.path, group.name, view?.stop && view.clock ? { step: view.clock.step, reason: view.stop } : undefined);
+      } catch (e) {
+        void vscode.window.setStatusBarMessage(`Agent Organizer: could not record the relay stop of ${group.name} (${e instanceof Error ? e.message : String(e)})`, 10000);
+      }
     }
     return true;
   }

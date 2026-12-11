@@ -15,8 +15,10 @@ export const TEMPLATE_FILES: { from: string; to: string }[] = ['phase-rules.md',
 export const ORGANIZER_DIR = '.claude/agent-organizer';
 const LIB_DIR = `${ORGANIZER_DIR}/lib`;
 const HOOK_MARK = 'agent-organizer';
-/** The tools the hard rules look at. */
-const GUARDED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit';
+/** Where the setup installs the hooks. */
+export const SETTINGS_FILE = '.claude/settings.local.json';
+/** The tools the hooks look at: the hard rules, the change report, and a stopped relay (the agent host's chat tools). */
+const HOOKED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|mcp__.*__send_message|mcp__.*__create_session';
 
 export interface FileChange {
   /** Relative to the project, with forward slashes. */
@@ -26,9 +28,19 @@ export interface FileChange {
   state: 'new' | 'same' | 'changed';
 }
 
-/** The template files, compared with what the project has. */
-export function templateChanges(templatesDir: string, project: string): FileChange[] {
-  return TEMPLATE_FILES.map(t => change(project, t.to, fs.readFileSync(path.join(templatesDir, t.from), 'utf8')));
+/**
+ * The template files, compared with what the project has. The owner's
+ * settings for the step cap and steps per run go into the charter template.
+ */
+export function templateChanges(templatesDir: string, project: string, defaults?: { stepHours: number; stepsPerRun: number }): FileChange[] {
+  return TEMPLATE_FILES.map(t => {
+    let text = fs.readFileSync(path.join(templatesDir, t.from), 'utf8');
+    if (defaults && t.from === 'charter.md') {
+      text = text.replace(/^Steps per run: \d+$/m, `Steps per run: ${defaults.stepsPerRun}`)
+        .replace(/^- Time cap per step: [\d.]+ hours$/m, `- Time cap per step: ${defaults.stepHours} hours`);
+    }
+    return change(project, t.to, text);
+  });
 }
 
 /**
@@ -55,42 +67,92 @@ export function hookLibrary(srcRoot: string, project: string): FileChange[] {
 }
 
 /** The hook commands for a project; forward slashes work in every shell Claude Code uses. */
-export function hookCommands(project: string, limitTokens: number): { pre: string; stop: string } {
+export function hookCommands(project: string, limitTokens: number): { pre: string; post: string; stop: string } {
   const script = path.join(project, LIB_DIR, 'relay', 'hooks.js').replace(/\\/g, '/');
-  return { pre: `node "${script}" pre`, stop: `node "${script}" stop ${limitTokens}` };
+  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${limitTokens}` };
+}
+
+/** A settings hook entry the organizer installed. */
+function ours(entry: any): boolean {
+  return (entry?.hooks ?? []).some((h: any) => String(h?.command ?? '').includes(HOOK_MARK));
 }
 
 /**
  * The settings with the relay's hooks in place of any earlier ones of the
  * organizer; everything else is kept as it was.
  */
-export function withHooks(settings: Record<string, any>, commands: { pre: string; stop: string }): Record<string, any> {
+export function withHooks(settings: Record<string, any>, commands: ReturnType<typeof hookCommands>): Record<string, any> {
   const hooks: Record<string, any[]> = { ...(settings.hooks ?? {}) };
-  const ours = (entry: any) => (entry?.hooks ?? []).some((h: any) => String(h?.command ?? '').includes(HOOK_MARK));
   const add = (event: string, entry: object) => {
     hooks[event] = [...(hooks[event] ?? []).filter(e => !ours(e)), entry];
   };
-  add('PreToolUse', { matcher: GUARDED_TOOLS, hooks: [{ type: 'command', command: commands.pre }] });
+  add('PreToolUse', { matcher: HOOKED_TOOLS, hooks: [{ type: 'command', command: commands.pre }] });
+  add('PostToolUse', { matcher: HOOKED_TOOLS, hooks: [{ type: 'command', command: commands.post }] });
   add('Stop', { hooks: [{ type: 'command', command: commands.stop }] });
   return { ...settings, hooks };
 }
 
-/** A line in the project's rules that makes the developer wait for the owner's own approval. */
+/** Whether a set-up project's hooks run, and run the extension's current code. */
+export interface HookHealth {
+  /** none: not set up for the relay; missing: the hooks cannot run; stale: they run older code or settings. */
+  state: 'none' | 'ok' | 'missing' | 'stale';
+  text: string;
+}
+
+/**
+ * Compares the project's hook scripts and settings with what the setup would
+ * write now. A hook that fails to start lets every call through without a
+ * word to the owner, so the board shows this instead.
+ */
+export function hookHealth(srcRoot: string, project: string, limitTokens: number): HookHealth {
+  if (!fs.existsSync(path.join(project, ORGANIZER_DIR))) {
+    return { state: 'none', text: '' };
+  }
+  let settings: Record<string, any>;
+  try {
+    settings = JSON.parse(fs.readFileSync(path.join(project, SETTINGS_FILE), 'utf8'));
+  } catch {
+    return { state: 'missing', text: `Hooks missing: ${SETTINGS_FILE} is absent or not valid JSON. Run "Update relay files".` };
+  }
+  const installed = Object.values(settings.hooks ?? {}).flat().some(ours);
+  if (!installed || !fs.existsSync(path.join(project, LIB_DIR, 'relay', 'hooks.js'))) {
+    return { state: 'missing', text: 'Hooks missing: the relay\'s rules are not enforced. Run "Update relay files".' };
+  }
+  const stale = hookLibrary(srcRoot, project).some(c => c.state !== 'same')
+    || JSON.stringify(withHooks(settings, hookCommands(project, limitTokens))) !== JSON.stringify(settings);
+  return stale
+    ? { state: 'stale', text: 'Hooks out of date: they run an older version of the organizer\'s rules. Run "Update relay files".' }
+    : { state: 'ok', text: 'Hooks up to date.' };
+}
+
+/**
+ * A line in the project's rules or memory notes that a relay contradicts.
+ * approval: it makes the developer wait for the owner's own approval;
+ * role: it gives the owner a job the relay's chats do (deciding, opening chats, carrying messages).
+ */
 export interface Conflict {
+  kind: 'approval' | 'role';
   file: string;
   line: number;
   text: string;
 }
 
-/** Wording that makes the developer wait for the owner's own approval; a phrase may wrap across lines. */
-const APPROVAL_GATE = [
-  /\bwait(?:s|ing)?\s+for\s+(?:[\w'’]+\s+){0,4}["“'`]?approv/gi,
-  /\bapproval[- ](?:before[- ]changes|gate)\b/gi,
-  /\buntil\s+(?:the\s+owner|I)\s+(?:say|write|answer|repl)\w*\s+["“'`]?approved/gi,
-];
+/** The wording of each kind of conflict; a phrase may wrap across lines. */
+const CONFLICTS: Record<Conflict['kind'], RegExp[]> = {
+  approval: [
+    /\bwait(?:s|ing)?\s+for\s+(?:[\w'’]+\s+){0,4}["“'`]?approv/gi,
+    /\bapproval[- ](?:before[- ]changes|gate)\b/gi,
+    /\buntil\s+(?:the\s+owner|I)\s+(?:say|write|answer|repl)\w*\s+["“'`]?approved/gi,
+  ],
+  role: [
+    /\b(?:all|every)\s+(?:[\w-]+\s+){0,2}decisions?\s+goe?s?\s+through\s+(?:the\s+)?(?:owner|user|me)\b/gi,
+    /\b(?:start|open|paste\s+\w+\s+into)\s+a\s+(?:fresh|new)\s+(?:[\w/-]+\s+){0,2}chat\b/gi,
+    /\bas\s+pasted\b/gi,
+  ],
+};
 
-/** Lines in the given files that a relay's delegated approval would contradict, one entry per line. */
-export function approvalConflicts(files: string[], relativeTo: string): Conflict[] {
+/** Lines in the given files that a relay contradicts, one entry per line; an approval gate wins over a role. */
+export function ruleConflicts(files: string[], relativeTo: string): Conflict[] {
   const out: Conflict[] = [];
   for (const file of files) {
     let text: string;
@@ -100,14 +162,17 @@ export function approvalConflicts(files: string[], relativeTo: string): Conflict
       continue;
     }
     const lines = text.split('\n');
-    const hits = new Set<number>();
-    for (const re of APPROVAL_GATE) {
-      for (const m of text.matchAll(re)) {
-        hits.add(text.slice(0, m.index).split('\n').length);
+    const hits = new Map<number, Conflict['kind']>();
+    for (const kind of ['approval', 'role'] as const) {
+      for (const re of CONFLICTS[kind]) {
+        for (const m of text.matchAll(re)) {
+          const line = text.slice(0, m.index).split('\n').length;
+          hits.set(line, hits.get(line) ?? kind);
+        }
       }
     }
-    for (const line of [...hits].sort((a, b) => a - b)) {
-      out.push({ file: displayPath(file, relativeTo), line, text: lines[line - 1].trim() });
+    for (const [line, kind] of [...hits].sort((a, b) => a[0] - b[0])) {
+      out.push({ kind, file: displayPath(file, relativeTo), line, text: lines[line - 1].trim() });
     }
   }
   return out;

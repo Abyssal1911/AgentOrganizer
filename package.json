@@ -2,7 +2,7 @@
   "name": "agent-organizer",
   "displayName": "Agent Organizer",
   "description": "Groups director, developer and auditor chats by phase, shows each chat's token use and status, and sets projects up for phase relays between VS Code chats.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "abyssal1911",
   "private": true,
   "license": "UNLICENSED",
@@ -75,6 +75,21 @@
           "type": "number",
           "default": 250000,
           "description": "Chat size in tokens at which a chat turns red. Relay chats past it are told to hand over to a fresh chat."
+        },
+        "agentOrganizer.noReplyMinutes": {
+          "type": "number",
+          "default": 10,
+          "description": "Minutes after which a relay chat that got a message and ended its turn without answering shows as 'No reply' and raises a pop-up."
+        },
+        "agentOrganizer.stepHours": {
+          "type": "number",
+          "default": 3,
+          "markdownDescription": "Hours of active time a relay step may run before the relay stops for you (time waiting for you does not count). The setup writes it into a new project's charter template; a phase's charter wins over this setting."
+        },
+        "agentOrganizer.stepsPerRun": {
+          "type": "number",
+          "default": 3,
+          "markdownDescription": "Steps a relay runs before the director stops for you. The setup writes it into a new project's charter template; a phase's charter wins over this setting."
         },
         "agentOrganizer.claudeProjectsDir": {
           "type": "string",

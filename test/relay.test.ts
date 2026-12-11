@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { buildBoard } from '../src/board';
+import { asksOwner } from '../src/relay/messages';
 import { mirror } from '../src/relay/mirror';
 import { Charter, relayEntries, relayViews } from '../src/relay/view';
 import { ChatLog } from '../src/transcripts';
@@ -96,6 +97,14 @@ test('the owner\'s answer ends the wait', () => {
   assert.equal(d.stats.waitingForOwner, false);
 });
 
+test('the owner header counts only on a reply\'s first line', () => {
+  assert.equal(asksOwner('[Z2 director → owner]\n1. How fast should zombies walk?'), true);
+  assert.equal(asksOwner('The protocol says: first the header `[<phase> director → owner]`, then questions.'), false);
+  assert.equal(asksOwner('Done.\n[Z2 director → owner]'), false);
+  assert.equal(asksOwner('[Z2 director]\nChecked in.'), false);
+  assert.equal(asksOwner(`[Z2 director → developer] reply-to: ${link(DIR_CHAT)}\nApproved.`), false);
+});
+
 test('a relay phase: both ends on the board, charter, steps and alerts', () => {
   const chats = [director().stats, developer().stats];
   const titles = new Map([
@@ -117,7 +126,7 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
 
   const draft: Charter = { status: 'draft', line: 'draft', rounds: 1, file: 'handoff/Z2/charter.md' };
   const now = Date.parse('2026-12-11T12:00:00Z');
-  const view = relayViews(board, entries, new Map(), () => draft, 250000, now).get('Z2')!;
+  const view = relayViews(board, entries, new Map(), () => draft, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!;
   assert.deepEqual(view.steps, [{ title: 'Z2 developer: Z2a', sent: 2 }]);
   assert.deepEqual(view.lines.map(l => l.summary), ['Step Z2a: spawn points. Read .claude/agent-organizer/developer.md first.', 'Approved, with one test first.', 'Also add a test.', 'Plan: add SpawnPoints.cs.', 'Report: built.']);
   assert.deepEqual(view.links, { dir: ['Z2 developer: Z2a'], dev: ['Z2 director'] });
@@ -128,7 +137,7 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
   ]);
   // One review round allowed: two plans and reports are the most a step may send without a stop.
   const approved: Charter = { ...draft, status: 'approved' };
-  assert.equal(relayViews(board, entries, new Map(), () => approved, 250000, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
+  assert.equal(relayViews(board, entries, new Map(), () => approved, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
 });
 
 test('messages are mirrored once, numbered after what the folder holds', () => {

@@ -3,8 +3,39 @@ import { isInside } from '../paths';
 import { AgentRole } from './phase';
 
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
-const FORBIDDEN_SUBCOMMANDS = new Set(['push', 'merge', 'rebase', 'clean']);
+export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+
+/** Project paths no role writes: the organizer's hooks and texts, and git's own files. */
+const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.git(\/|$)/];
+
+/** Words that run the command after them: VAR=x, env, sudo, xargs, and shell keywords. */
+const PREFIXES = new Set(['env', 'command', 'builtin', 'exec', 'nohup', 'sudo', 'xargs', 'time', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!']);
+/** Programs that run a command given as text, and the option before it (eval needs none). */
+const WRAPPERS: [RegExp, RegExp | undefined][] = [
+  [/^(sh|bash|zsh|dash)$/, /^-[a-z]*c[a-z]*$/],
+  [/^cmd$/, /^\/[ck]$/i],
+  [/^(powershell|pwsh)$/, /^-c(ommand)?$/i],
+  [/^eval$/, undefined],
+];
+/** Git's own options that take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
+/** Pathspecs that mean the whole working tree. */
+const WHOLE_TREE = new Set(['.', './', ':/', ':.', '*', ':/*']);
+const has = (args: string[], ...words: string[]) => args.some(w => words.includes(w));
+const wholeTree = (args: string[]) => args.some(w => WHOLE_TREE.has(w));
+
+/** The git actions the owner keeps (rule 8): the subcommand, and the arguments that make it forbidden. */
+const FORBIDDEN: { sub: string; name?: string; when?: (args: string[]) => boolean }[] = [
+  { sub: 'push' },
+  { sub: 'pull' },
+  { sub: 'merge', when: a => !has(a, '--abort') },
+  { sub: 'rebase', when: a => !has(a, '--abort') },
+  { sub: 'clean', when: a => !a.some(w => w === '--dry-run' || /^-[a-zA-Z]*n/.test(w)) },
+  { sub: 'reset', name: 'reset --hard', when: a => has(a, '--hard') },
+  { sub: 'branch', name: 'branch deletion', when: a => a.some(w => w === '--delete' || /^-[a-zA-Z]*[dD]/.test(w)) },
+  { sub: 'checkout', name: 'checkout -- .', when: wholeTree },
+  { sub: 'restore', name: 'restore .', when: a => wholeTree(a) && (!has(a, '--staged', '-S') || has(a, '--worktree', '-W')) },
+];
 
 export interface GuardContext {
   role: AgentRole;
@@ -14,7 +45,7 @@ export interface GuardContext {
   /** The project's memory notes, which every role may update. */
   memory: string;
   /** The phase's handoff folder, where the director writes the charter and the auditor its reports. */
-  handoff?: string;
+  handoff: string;
 }
 
 /**
@@ -33,7 +64,10 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     }
     const file = path.resolve(ctx.project, target);
     if (isInside(file, ctx.project)) {
-      return ctx.role === 'developer' || (ctx.handoff && isInside(file, ctx.handoff))
+      if (isProtected(ctx, file)) {
+        return `Blocked by the Agent Organizer: no role writes ${path.relative(ctx.project, file)} (the organizer's hooks and texts, git's files, other phases' handoff).`;
+      }
+      return ctx.role === 'developer' || isInside(file, ctx.handoff)
         ? undefined
         : `Blocked by the Agent Organizer: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
     }
@@ -44,31 +78,90 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
   return undefined;
 }
 
-/** The forbidden git action in a shell command, if any: push, merge, rebase, clean, reset --hard, branch deletion. */
+/** True for a project file no role writes; the handoff folders of other phases count too. */
+export function isProtected(ctx: Pick<GuardContext, 'project' | 'handoff'>, file: string): boolean {
+  const rel = path.relative(ctx.project.toLowerCase(), file.toLowerCase()).replace(/\\/g, '/');
+  return PROTECTED.some(p => p.test(rel)) || (/^handoff\/./.test(rel) && !isInside(file, ctx.handoff));
+}
+
+/**
+ * The forbidden git action in a shell command, if any. Reads the usual forms a
+ * chat types: chains, subshells, $( ) and backticks, VAR=x and env prefixes,
+ * sh/bash/cmd/powershell -c, git's own options and -c aliases. Aliases in git
+ * config, variables and scripts are left to rule 8.
+ */
 export function forbiddenGit(command: string): string | undefined {
-  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
-    const words = (segment.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^["']|["']$/g, ''));
-    if (!words.length || !/(^|[\\/])git(\.exe)?$/i.test(words[0])) {
-      continue;
+  for (const m of command.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) {
+    const inner = forbiddenGit(m[1] ?? m[2]);
+    if (inner) {
+      return inner;
     }
-    let i = 1;
-    // Skip git's own options, e.g. git -C path -c key=value push.
-    for (; i < words.length && words[i].startsWith('-'); i++) {
-      if (words[i] === '-C' || words[i] === '-c') {
-        i++;
-      }
+  }
+  for (const words of commands(command)) {
+    let i = 0;
+    while (i < words.length - 1 && (PREFIXES.has(words[i]) || /^\w+=/.test(words[i]) || (i > 0 && words[i].startsWith('-')))) {
+      i++;
     }
-    const sub = words[i];
-    const rest = words.slice(i + 1);
-    if (FORBIDDEN_SUBCOMMANDS.has(sub)) {
-      return sub;
-    }
-    if (sub === 'reset' && rest.includes('--hard')) {
-      return 'reset --hard';
-    }
-    if (sub === 'branch' && rest.some(w => w === '-d' || w === '-D' || w === '--delete')) {
-      return 'branch deletion';
+    const program = path.basename(words[i].replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
+    const wrapper = WRAPPERS.find(([name]) => name.test(program));
+    const found = wrapper ? wrapped(words, i, wrapper[1]) : program === 'git' ? forbiddenGitArgs(words.slice(i + 1)) : undefined;
+    if (found) {
+      return found;
     }
   }
   return undefined;
+}
+
+/** The forbidden git action in the command a wrapper such as sh -c runs. */
+function wrapped(words: string[], at: number, flag: RegExp | undefined): string | undefined {
+  const start = flag ? words.findIndex((w, k) => k > at && flag.test(w)) : at;
+  return start >= 0 ? forbiddenGit(words.slice(start + 1).join(' ')) : undefined;
+}
+
+function forbiddenGitArgs(args: string[]): string | undefined {
+  const aliases = new Map<string, string[]>();
+  let i = 0;
+  // Skip git's own options, e.g. git -C path -c key=value push, and note -c aliases.
+  for (; i < args.length && args[i].startsWith('-'); i++) {
+    if (GIT_VALUE_OPTIONS.has(args[i])) {
+      const value = args[++i] ?? '';
+      const alias = args[i - 1] === '-c' && /^alias\.([^=]+)=(.*)$/.exec(value);
+      if (alias) {
+        aliases.set(alias[1], alias[2].split(/\s+/));
+      }
+    }
+  }
+  const [sub, ...rest] = [...(aliases.get(args[i]) ?? [args[i]]), ...args.slice(i + 1)];
+  const rule = FORBIDDEN.find(r => r.sub === sub && (!r.when || r.when(rest)));
+  return rule && (rule.name ?? rule.sub);
+}
+
+/** The simple commands in a shell line, split outside quotes on ; & | ( ) { } newlines and backticks; quotes are removed. */
+function commands(line: string): string[][] {
+  const out: string[][] = [[]];
+  let word: string | undefined;
+  const endWord = () => {
+    if (word !== undefined) {
+      out[out.length - 1].push(word);
+      word = undefined;
+    }
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"' || c === "'") {
+      const close = line.indexOf(c, i + 1);
+      const end = close < 0 ? line.length : close;
+      word = (word ?? '') + line.slice(i + 1, end);
+      i = end;
+    } else if (/[;&|(){}`\n]/.test(c)) {
+      endWord();
+      out.push([]);
+    } else if (/\s/.test(c)) {
+      endWord();
+    } else {
+      word = (word ?? '') + c;
+    }
+  }
+  endWord();
+  return out.filter(words => words.length);
 }

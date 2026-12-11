@@ -13,7 +13,10 @@ export interface ChatCard {
   id: string;
   title: string;
   role: Role;
+  /** The step the chat works on now: the latest step prompt, else its first message's. */
   step?: string;
+  /** Every step the chat was given, oldest first, with when its prompt came. */
+  stepStarts: ChatStats['stepStarts'];
   phase?: string;
   /** The phase came from time overlap with a developer chat, not from the chat itself. */
   phaseGuessed: boolean;
@@ -24,8 +27,12 @@ export interface ChatCard {
   /** Asked the owner (in a relay, or with the question tool) and has no answer yet. */
   waitingForOwner: boolean;
   wokenWhileWaiting: number;
+  /** A relay message to this chat is unanswered, and the chat ended its turn: since when, and from whom. */
+  awaitingReply?: { since: number; from: string };
   /** Mid-turn: working, or a tool waits for approval. */
   turnOpen: boolean;
+  /** The chat's turns: the step clock counts the time some chat of the phase is busy. */
+  busy: ChatStats['busy'];
   /** Set when the chat lives in VS Code's chat window. */
   vscodeChatId?: string;
   model?: string;
@@ -83,8 +90,11 @@ export function buildBoard(
     group.columns[card.role].push(card);
     group.lastAt = Math.max(group.lastAt, card.lastAt ?? 0);
     group.costUsd += card.costUsd;
-    if (card.step && !group.steps.includes(card.step)) {
-      group.steps.push(card.step);
+    for (const step of [...card.stepStarts.map(s => s.step), card.step]) {
+      // An auditor's number is not a step.
+      if (step && !/^\d+$/.test(step) && !group.steps.includes(step)) {
+        group.steps.push(step);
+      }
     }
   }
   for (const group of phases.values()) {
@@ -109,8 +119,9 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     id: s.id,
     title: vs?.title ?? firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
     role,
-    step: found.step,
-    phase: o?.phase || (found.step ? phaseOf(found.step) : undefined),
+    step: s.stepStarts.at(-1)?.step ?? found.step,
+    stepStarts: s.stepStarts,
+    phase: o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined),
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
     archived: vs?.archived ?? false,
@@ -118,6 +129,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     waitingForOwner: s.waitingForOwner || s.askingOwner,
     wokenWhileWaiting: s.wokenWhileWaiting,
     turnOpen: s.turnOpen,
+    busy: s.busy,
     vscodeChatId: vs?.chatId,
     model: s.model,
     firstAt: s.firstAt,

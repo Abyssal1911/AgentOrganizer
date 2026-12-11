@@ -4,7 +4,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { handoverPrompt, preToolUse, relayChat, stop } from '../src/relay/hooks';
+import { detect, phaseOf } from '../src/classify';
+import { handoverPrompt, postToolUse, preToolUse, relayChat, stop } from '../src/relay/hooks';
+import { stopFile, writeStop } from '../src/relay/phase';
+import { readCharter } from '../src/relay/view';
 
 const project = path.resolve('/work/game');
 
@@ -90,7 +93,8 @@ test('the hook script blocks with exit code 2', () => {
     const file = transcript(dir, 'dir', '[Z2 auditor] Audit phase Z2.');
     const run = (tool_input: Record<string, unknown>) => spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'relay', 'hooks.js'), 'pre'], {
       input: JSON.stringify({ session_id: 's', transcript_path: file, cwd: dir, tool_name: 'Bash', tool_input }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      // The hook keeps its state in the system temp folder: a test's own, not the one live chats use.
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, TEMP: dir, TMP: dir, TMPDIR: dir },
     });
     const blocked = run({ command: 'git push' });
     assert.equal(blocked.status, 2);
@@ -100,3 +104,134 @@ test('the hook script blocks with exit code 2', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('hook, board and charter agree on the phase folder', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  try {
+    for (const name of ['Z2', 'Z2b', 'U1c-fix', 'Phase-T0', 'UI polish', '2026-Q1', 'ui-pass']) {
+      const file = transcript(dir, name.replace(/\W/g, '_'), `[${name} director → developer] reply-to: x\nStep`);
+      const charter = readCharter(project, phaseOf(detect(`[${name} director → developer]`).step!)).file;
+      const write = (file_path: string) => preToolUse({ session_id: 's', transcript_path: file, tool_name: 'Write', tool_input: { file_path } }, project, path.join(dir, 'state'));
+      assert.equal(write(charter), undefined, `${name}: ${charter}`);
+      assert.ok(write('handoff/Q9/charter.md'), name);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a shell call that changes the project or the organizer is reported to the chat', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const repo = path.join(dir, 'repo');
+  const state = path.join(dir, 'state');
+  const git = (...args: string[]) => spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=t', '-c', 'core.autocrlf=false', ...args], { cwd: repo });
+  try {
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(repo, '.claude'));
+    for (const f of ['src/a.ts', 'src/b.ts', '.claude/settings.local.json']) {
+      fs.writeFileSync(path.join(repo, f), 'one\n');
+    }
+    git('init', '-q');
+    git('add', 'src');
+    git('commit', '-qm', 'init');
+    fs.writeFileSync(path.join(repo, 'src/b.ts'), 'already changed by the developer\n');
+    const director = transcript(dir, 'dir', '[Z2 director]\nYou are the director of phase Z2.');
+    const developer = transcript(dir, 'dev', '[Z2 director → developer] reply-to: x\nStep Z2a');
+    let n = 0;
+    const shell = (file: string, run: () => void) => {
+      const input = { session_id: 's', transcript_path: file, tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: `t${n++}` };
+      assert.equal(preToolUse(input, repo, state), undefined);
+      run();
+      return postToolUse(input, repo, state);
+    };
+    const edit = (f: string, text: string) => () => fs.writeFileSync(path.join(repo, f), text);
+
+    assert.match(shell(director, edit('src/a.ts', 'two\n')) ?? '', /src\/a\.ts[\s\S]*if your call did not, ignore this/);
+    assert.match(shell(director, edit('src/b.ts', 'a longer change on top\n')) ?? '', /src\/b\.ts/);
+    assert.equal(shell(director, () => fs.mkdirSync(path.join(repo, 'handoff', 'Z2'), { recursive: true })), undefined);
+    assert.equal(shell(director, edit('handoff/Z2/charter.md', 'x')), undefined);
+    assert.equal(shell(director, () => undefined), undefined);
+    // The developer changes the project; only the organizer's own files are reported.
+    assert.equal(shell(developer, edit('src/a.ts', 'three\n')), undefined);
+    assert.match(shell(developer, edit('.claude/settings.local.json', '{}')) ?? '', /\.claude\/settings\.local\.json/);
+    assert.deepEqual(fs.readdirSync(state).filter(f => f.startsWith('snap-')), [], 'each snapshot is removed after its call');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('snapshots whose call never reports back do not pile up', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const state = path.join(dir, 'state');
+  try {
+    const file = transcript(dir, 'dev', '[Z2 developer] Step Z2a');
+    for (let i = 0; i < 40; i++) {
+      preToolUse({ session_id: 's', transcript_path: file, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: `t${i}` }, dir, state);
+    }
+    const left = fs.readdirSync(state).filter(f => f.startsWith('snap-'));
+    assert.ok(left.length <= 20, `${left.length} snapshots left`);
+    assert.ok(left.includes('snap-t39.json'), 'the newest is kept');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('the hook places chats by both header formats: v0.6.0 (phase only) and with the step code', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const state = path.join(dir, 'state');
+  try {
+    const old = transcript(dir, 'old', '[A2 director → developer] reply-to: agent-host-session://ahp-session/5bd640dd-d5e5-43e3-a4f6-ea4ddea0a89b\nYou are the developer of step A2b.');
+    const coded = transcript(dir, 'new', '[A2 director → developer A2c] reply-to: agent-host-session://ahp-session/abc\nStep A2c.');
+    const auditor = transcript(dir, 'aud', '[A2 director → auditor 2] reply-to: agent-host-session://ahp-session/abc\nAudit 2.');
+    const named = transcript(dir, 'named', '[Sandbox director → developer s1] reply-to: x\nBuild it.');
+    assert.deepEqual(relayChat(old, state), { role: 'developer', phase: 'A2' });
+    assert.deepEqual(relayChat(coded, state), { role: 'developer', phase: 'A2' });
+    assert.deepEqual(relayChat(auditor, state), { role: 'auditor', phase: 'A2' });
+    assert.deepEqual(relayChat(named, state), { role: 'developer', phase: 'Sandbox' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stopped relay: the director may not message or create chats, and each chat is told once', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const state = path.join(dir, 'state');
+  const repo = path.join(dir, `stop-${process.pid}`);
+  try {
+    fs.mkdirSync(repo);
+    const director = transcript(dir, 'dir', '[Z2 director]\nYou are the director of phase Z2.');
+    const developer = transcript(dir, 'dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a');
+    const call = (file: string, session: string, tool_name: string) => {
+      const input = { session_id: session, transcript_path: file, tool_name, tool_input: { session: 'x', message: 'y' }, tool_use_id: `${session}-${tool_name}` };
+      return { pre: preToolUse(input, repo, state), post: postToolUse(input, repo, state) };
+    };
+    assert.deepEqual(call(director, 'd', 'mcp__host__send_message'), { pre: undefined, post: undefined });
+
+    writeStop(repo, 'Z2', { step: 'Z2a', reason: 'Step Z2a has run 3h 1m of active time, past its 3-hour cap.' });
+    assert.match(readFileSync(stopFile(repo, 'Z2')), /Z2a/);
+    const send = call(director, 'd', 'mcp__host__send_message');
+    assert.match(send.pre ?? '', /^Blocked by the Agent Organizer: Step Z2a has run 3h 1m .* The relay is stopped for the owner/);
+    assert.match(send.post ?? '', /The relay is stopped for the owner\. Stop for the owner/);
+    assert.match(call(director, 'd', 'mcp__host__create_session').pre ?? '', /relay is stopped/);
+    assert.equal(call(director, 'd', 'Bash').post, undefined, 'told once');
+    const dev = call(developer, 'v', 'mcp__host__send_message');
+    assert.equal(dev.pre, undefined, 'the developer still reports to the director');
+    assert.match(dev.post ?? '', /report where you are to the director/);
+    assert.equal(call(developer, 'v', 'Edit').post, undefined, 'told once');
+
+    // The extension keeps the first reason while the same step stays stopped; Resume removes the file.
+    writeStop(repo, 'Z2', { step: 'Z2a', reason: 'Step Z2a has run 3h 9m of active time, past its 3-hour cap.' });
+    assert.match(readFileSync(stopFile(repo, 'Z2')), /3h 1m/);
+    writeStop(repo, 'Z2', undefined);
+    assert.equal(fs.existsSync(stopFile(repo, 'Z2')), false);
+    assert.equal(call(director, 'd', 'mcp__host__send_message').pre, undefined);
+  } finally {
+    writeStop(repo, 'Z2', undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function readFileSync(file: string): string {
+  return fs.readFileSync(file, 'utf8');
+}

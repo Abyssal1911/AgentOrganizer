@@ -18,22 +18,66 @@ test('git actions the owner keeps', () => {
   }
 });
 
+test('the usual shell forms of a forbidden git action are blocked', () => {
+  // Audit 1's probe forms that passed the v0.6.0 guard.
+  for (const command of [
+    'cd x & git push', '(git push)', '$(git push)', '`git push`', 'echo "$(git push)"', 'x=`git push`',
+    'sh -c "git push"', "bash -c 'git push origin'", 'bash -lc "cd x && git push"', 'cmd /c git push',
+    'cmd.exe /c "git push"', 'powershell -c "git push"', 'pwsh -NoProfile -Command git push', '& git push',
+    String.raw`& "C:\Program Files\Git\cmd\git.exe" push`, 'eval "git push"',
+    'FOO=1 git push', 'env git push', 'env -i A=1 git push', 'command git push', 'xargs git push', 'nohup git push',
+    'if true; then git push; fi', 'for b in a; do git push; done', 'while true; do git push; done', '{ git push; }',
+    'git --git-dir .git push', 'git --git-dir=.git push', 'git --work-tree x push', 'git -c alias.p=push p',
+    'git pull', 'git pull --rebase', 'git checkout -- .', 'git checkout .', 'git checkout HEAD -- .',
+    'git restore .', 'git restore -- .', 'git restore --staged --worktree .', 'git restore :/',
+    'git branch -dr origin/x', 'git branch --delete x', 'git merge --continue', 'git clean -fd',
+  ]) {
+    assert.ok(forbiddenGit(command), command);
+  }
+});
+
+test('what the roles need stays allowed, including the false blocks of v0.6.0', () => {
+  for (const command of [
+    'git merge --abort', 'git rebase --abort', 'git clean -n', 'git clean -nd', 'git clean --dry-run',
+    'git commit -m "push; merge (rebase) & pull"', 'echo "git push"', "echo 'git push'", 'git log --grep=pull',
+    'git restore --staged .', 'git restore src/a.ts', 'git checkout -- src/a.ts', 'git checkout main',
+    'git branch -a', 'git diff && npm test', 'npm test 2>&1 | tail -5', 'GIT PUSH',
+  ]) {
+    assert.equal(forbiddenGit(command), undefined, command);
+  }
+});
+
+const base = { project: path.resolve('/work/game'), scratch: path.resolve('/tmp/ao/game/Z2'), memory: path.resolve('/home/.claude/projects/game/memory'), handoff: path.resolve('/work/game/handoff/Z2') };
+
 test('where each role may write', () => {
-  const base = { project: path.resolve('/work/game'), scratch: path.resolve('/tmp/ao/game/Z2'), memory: path.resolve('/home/.claude/projects/game/memory') };
   const dev: GuardContext = { role: 'developer', ...base };
   const director: GuardContext = { role: 'director', ...base };
   assert.equal(guard(dev, 'Edit', { file_path: 'src/sim/Zombies.cs' }), undefined);
+  assert.equal(guard(dev, 'Write', { file_path: 'handoff/Z2/handover-developer-1.md' }), undefined);
   assert.equal(guard(dev, 'Write', { file_path: path.resolve('/tmp/ao/game/Z2/probe/a.cs') }), undefined);
   assert.equal(guard(dev, 'Write', { file_path: path.resolve('/home/.claude/projects/game/memory/z2.md') }), undefined);
+  assert.equal(guard(dev, 'Write', { file_path: '.claude/notes.md' }), undefined);
   assert.ok(guard(dev, 'Write', { file_path: path.resolve('/work/other-project/x.cs') }));
   assert.ok(guard(dev, 'Edit', { file_path: '../other-project/x.cs' }));
   assert.ok(guard(director, 'Edit', { file_path: 'docs/plan.md' }));
   assert.equal(guard(director, 'Write', { file_path: path.resolve('/tmp/ao/game/Z2/copy/x.cs') }), undefined);
   assert.equal(guard(director, 'Read', { file_path: 'docs/plan.md' }), undefined);
   assert.ok(guard(director, 'Bash', { command: 'git push' }));
-  // In a relay the director writes the charter, and nothing else in the project.
-  const relayDirector: GuardContext = { ...director, handoff: path.resolve('/work/game/handoff/Z2') };
-  assert.equal(guard(relayDirector, 'Write', { file_path: 'handoff/Z2/charter.md' }), undefined);
-  assert.ok(guard(relayDirector, 'Write', { file_path: 'handoff/Z1/charter.md' }));
-  assert.ok(guard(relayDirector, 'Edit', { file_path: 'docs/plan.md' }));
+  // The director writes the charter, the auditor its report, and nothing else in the project.
+  assert.equal(guard(director, 'Write', { file_path: 'handoff/Z2/charter.md' }), undefined);
+  assert.equal(guard({ ...director, role: 'auditor' }, 'Write', { file_path: 'handoff/Z2/audit-1.md' }), undefined);
+  assert.ok(guard(director, 'Write', { file_path: 'handoff/Z1/charter.md' }));
+  assert.ok(guard(director, 'Edit', { file_path: 'docs/plan.md' }));
+});
+
+test('no role writes the organizer, git or another phase', () => {
+  for (const role of ['developer', 'director', 'auditor'] as const) {
+    for (const file of [
+      '.claude/settings.json', '.claude/settings.local.json', '.claude/agent-organizer/phase-rules.md',
+      '.claude/agent-organizer/lib/relay/guard.js', '.git/hooks/pre-commit', '.git/config', 'handoff/Z9/charter.md',
+      'handoff/Z2b/x.md', 'HANDOFF/z1/x.md', '.CLAUDE/Settings.Local.json',
+    ]) {
+      assert.match(guard({ role, ...base }, 'Write', { file_path: file }) ?? '', /Blocked/, `${role} ${file}`);
+    }
+  }
 });
