@@ -93,6 +93,8 @@ project, and later runs whole phases on its own through the Claude Agent SDK.
   unless the owner turns that off. The eye test and merge stay with the owner.
 
 ## Later
+- Phase relay: autonomous phases run as ordinary VS Code chats that message
+  each other. Planned in `docs/phase-relay-plan.md` (next to build).
 - New-project wizard: an idea chat, then a project created with rules, scope,
   plan, decisions and role files distilled from ZombieRTS2's lessons.
 - Run window: live streaming text, images and file contents as attachments.
