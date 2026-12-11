@@ -45,7 +45,7 @@ test('steps group into phases', () => {
 });
 
 test('every header this phase sent (the v0.6.0 format) still parses as before', () => {
-  const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'test', 'fixtures', 'a2-headers.txt'), 'utf8').split('\n').filter(Boolean);
+  const lines = fs.readFileSync(path.join(__dirname, '..', '..', 'test', 'fixtures', 'a2-headers.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
   assert.equal(lines.length, 24);
   for (const line of lines) {
     const [, from, to, link] = /^\[A2 (\w+) → (\w+)\] reply-to: (\S+)$/.exec(line)!;

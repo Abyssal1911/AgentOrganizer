@@ -70,16 +70,19 @@ test('a proposal carrying anything beyond a merge is refused, with what to do ne
   }
 });
 
-test('a branch already in its target offers no merge; the newest phase proposal wins', () => {
+test('a proposal already merged offers nothing and hides no older one; of the rest the newest wins', () => {
   const { dir, git } = repo();
   try {
     git('branch', 'b3', 'main');
     propose(dir, { ...valid, branch: 'b3' }, 'B3');
     assert.equal(mergeProposal(dir), undefined, 'b3 is already in main');
-    const old = new Date(Date.now() - 60000);
-    fs.utimesSync(path.join(dir, 'handoff', 'B3', 'merge-proposal.json'), old, old);
     propose(dir, valid, 'A2');
-    assert.equal(mergeProposal(dir)?.plan?.branch, 'a2');
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(path.join(dir, 'handoff', 'A2', 'merge-proposal.json'), old, old);
+    assert.equal(mergeProposal(dir)?.plan?.branch, 'a2', 'the newer B3 proposal is merged, so the older A2 one shows');
+    git('branch', 'c4', 'a2');
+    propose(dir, { ...valid, branch: 'c4' }, 'C4');
+    assert.equal(mergeProposal(dir)?.plan?.branch, 'c4');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

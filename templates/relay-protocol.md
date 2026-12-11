@@ -46,8 +46,9 @@ phase's hooks do not apply to it.
   the other chat. When a chat ends its turn without answering a message, the
   organizer shows "No reply" to the owner after its no-reply time (10
   minutes by default). A message needs no reply, and raises nothing, when
-  you sent it while waiting for the owner, or when you message another chat
-  after it (you moved on, as after approving a step's last report).
+  it ends with the line `(no reply needed)` (a step's closing approval, a
+  holding reply), when you sent it while waiting for the owner, or when you
+  next message another chat of the same role (the next step's developer).
 
 ## Who talks to whom
 - The **director** creates the step and audit chats and talks to all of them.
@@ -83,7 +84,8 @@ line; quoted inside other text, it is ignored.
 While you wait, another chat's message can still start your next turn: a
 queued message starts any chat that has ended its turn (checked 2026-12-11).
 If that happens, do not act on it. Reply in one line ("Waiting for the owner
-on question 1; your message is noted") and end your turn again. Act on it
+on question 1; your message is noted"), then the line `(no reply needed)`,
+and end your turn again. Act on it
 once the owner has answered.
 
 ## Handing over

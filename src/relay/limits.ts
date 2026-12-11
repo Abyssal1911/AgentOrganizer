@@ -2,7 +2,8 @@ import type { ChatCard, PhaseGroup } from '../board';
 
 /** The caps a phase runs under: the charter's, else the owner's settings. */
 export interface Caps {
-  stepHours: number;
+  /** None when the charter says "Time cap: none". */
+  stepHours?: number;
   stepsPerRun: number;
   /** None when the charter names no dollar amount. */
   costUsd?: number;
@@ -18,15 +19,26 @@ export interface Resume {
 export interface StepClock {
   step: string;
   activeMs: number;
-  capMs: number;
+  capMs?: number;
 }
 
-/** The phase's current step: the latest step a developer chat of the phase was given, and when. */
+/**
+ * The phase's current step and when it began: the latest step code a developer
+ * chat of the phase was given. A successor carrying the same code, or no code
+ * (an old-format header gives the phase name), continues the step, so a
+ * hand-over keeps its clock and its Resume.
+ */
 export function currentStep(group: PhaseGroup): Resume | undefined {
   const starts = group.columns.developer.flatMap(c => c.stepStarts.length
     ? c.stepStarts
     : c.step && c.firstAt !== undefined ? [{ step: c.step, at: c.firstAt }] : []);
-  return starts.sort((a, b) => a.at - b.at).at(-1);
+  let current: Resume | undefined;
+  for (const start of starts.sort((a, b) => a.at - b.at)) {
+    if (!current || (start.step !== current.step && start.step !== group.name)) {
+      current = start;
+    }
+  }
+  return current;
 }
 
 /**
@@ -59,10 +71,10 @@ export function relayLimits(group: PhaseGroup, caps: Caps, resume: Resume | unde
     return {};
   }
   const resumed = resume?.step === step.step && resume.at >= step.at ? resume : undefined;
-  const capMs = caps.stepHours * 3600 * 1000;
+  const capMs = caps.stepHours === undefined ? undefined : caps.stepHours * 3600 * 1000;
   const clock = { step: step.step, activeMs: activeMs(Object.values(group.columns).flat(), resumed?.at ?? step.at, now), capMs };
   let stop: string | undefined;
-  if (clock.activeMs > capMs) {
+  if (capMs !== undefined && clock.activeMs > capMs) {
     stop = `Step ${step.step} has run ${duration(clock.activeMs)} of active time, past its ${caps.stepHours}-hour cap.`;
   } else if (caps.costUsd !== undefined && group.costUsd >= caps.costUsd && !resumed) {
     stop = `Phase ${group.name} has cost $${group.costUsd.toFixed(2)} at list price, past its $${caps.costUsd.toFixed(2)} cap.`;

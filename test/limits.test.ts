@@ -59,6 +59,24 @@ test('the time cap stops the relay; the owner\'s Resume gives the step a fresh c
   assert.equal(resumed.clock!.activeMs, 55 * min);
 });
 
+test('a hand-over keeps the step clock and its Resume; only a new step code restarts it', () => {
+  const stats = [
+    chat('dev', '[Z2 director → developer Z2a] reply-to: x', [{ from: t0, to: t0 + hour }], { stepStarts: [{ step: 'Z2a', at: t0 }], costUsd: 60 }),
+    chat('dev2', '[Z2 developer Z2a → developer Z2a] reply-to: x', [{ from: t0 + hour, to: t0 + 2 * hour }], { stepStarts: [{ step: 'Z2a', at: t0 + hour }] }),
+    chat('dev3', '[Z2 developer → developer] reply-to: x', [{ from: t0 + 2 * hour, to: t0 + 3 * hour + 1 }]),
+  ];
+  const caps = { stepHours: 3, stepsPerRun: 3, costUsd: 50 };
+  const group = buildBoard(stats, new Map(), {}).phases[0];
+  const limits = relayLimits(group, caps, undefined, t0 + 3 * hour + 1);
+  assert.deepEqual(limits.clock, { step: 'Z2a', activeMs: 3 * hour + 1, capMs: 3 * hour });
+  assert.match(limits.stop ?? '', /^Step Z2a has run 3h 0m/);
+  const resumed = relayLimits(group, { ...caps, stepHours: 4 }, { step: 'Z2a', at: t0 + 30 * min }, t0 + 3 * hour + 1);
+  assert.equal(resumed.stop, undefined, 'the Resume of Z2a still holds over the cost cap after both hand-overs');
+  stats.push(chat('dev4', '[Z2 director → developer Z2b] reply-to: x', [{ from: t0 + 4 * hour, to: t0 + 5 * hour }], { stepStarts: [{ step: 'Z2b', at: t0 + 4 * hour }] }));
+  const next = relayLimits(buildBoard(stats, new Map(), {}).phases[0], caps, undefined, t0 + 5 * hour);
+  assert.deepEqual(next.clock, { step: 'Z2b', activeMs: hour, capMs: 3 * hour });
+});
+
 test('the cost cap stops the relay; Resume lets the current step finish, and the next step stops again', () => {
   const stats = [
     chat('dir', '[Z2 director]', [{ from: t0, to: t0 + hour }], { costUsd: 30 }),
@@ -82,11 +100,20 @@ test('the charter\'s caps are read in both wordings; absent ones are left to the
   };
   try {
     write('Status: approved\n- Review rounds per plan or report: 3\n- Cost cap: none in dollars (A2c adds the cost line).\n- Time cap: 3 hours per step (D4).\n');
-    assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours, readCharter(dir, 'Z2').stepsPerRun], [undefined, 3, undefined]);
+    assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours, readCharter(dir, 'Z2').stepsPerRun], [null, 3, undefined], '"none" is read as no cap');
     write('Status: approved\nSteps per run: 2\n- Cost cap: $40\n- Time cap per step: 1.5 hours\n');
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours, readCharter(dir, 'Z2').stepsPerRun], [40, 1.5, 2]);
     write('Status: draft\n- Cost cap: <none | $...>\n- Time cap per step: <hours>\n');
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [undefined, undefined]);
+    write('Status: approved\n- Cost cap: $1,500\n- Time cap: 90 minutes\n');
+    assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [1500, 1.5]);
+    write('Status: approved\n- Cost cap: 50 dollars\n- Time cap: none\n');
+    assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [50, null]);
+    const board = buildBoard([chat('dev', '[Z2 director → developer Z2a] reply-to: x', [{ from: t0, to: t0 + 10 * hour }])], new Map(), {});
+    const settings = { limitTokens: 250000, noReplyMs: 10 * min, stepHours: 3, stepsPerRun: 3 };
+    const views = relayViews(board, [], new Map(), () => readCharter(dir, 'Z2'), settings, t0 + 10 * hour);
+    assert.equal(views.get('Z2')?.caps.stepHours, undefined, '"none" in the charter wins over the 3-hour setting');
+    assert.equal(views.get('Z2')?.stop, undefined, 'no time stop after 10 hours');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

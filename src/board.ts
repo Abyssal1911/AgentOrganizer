@@ -92,7 +92,7 @@ export function buildBoard(
     group.costUsd += card.costUsd;
     for (const step of [...card.stepStarts.map(s => s.step), card.step]) {
       // An auditor's number is not a step.
-      if (step && !/^d+$/.test(step) && !group.steps.includes(step)) {
+      if (step && !/^\d+$/.test(step) && !group.steps.includes(step)) {
         group.steps.push(step);
       }
     }

@@ -48,7 +48,7 @@ function limitChips(/** @type {any} */ phase) {
   const chips = [cost];
   if (clock) {
     const h = (/** @type {number} */ ms) => `${Math.floor(ms / 3600000)}h ${Math.floor(ms / 60000) % 60}m`;
-    const time = el('span', `chip${clock.activeMs > clock.capMs ? ' alert' : ''}`, `${clock.step}: ${h(clock.activeMs)} of ${caps.stepHours}h`);
+    const time = el('span', `chip${clock.activeMs > clock.capMs ? ' alert' : ''}`, `${clock.step}: ${h(clock.activeMs)}${clock.capMs === undefined ? ', no time cap' : ` of ${caps.stepHours}h`}`);
     time.title = 'Active time of the current step: time when at least one chat of the phase was working. Waits for you do not count. At the cap the relay stops for you.';
     chips.push(time);
   }

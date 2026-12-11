@@ -97,7 +97,7 @@ function header(/** @type {any} */ board) {
   bar.append(titleRow, legend, tools);
   if (state.hooks?.state === 'missing' || state.hooks?.state === 'stale') {
     const hooks = el('div', `relay-alert ${state.hooks.state === 'missing' ? 'stop' : 'warn'}`, state.hooks.text);
-    hooks.title = 'The hooks enforce the relay's hard rules in its chats. A hook that cannot run lets every call through silently.';
+    hooks.title = "The hooks enforce the relay's hard rules in its chats. A hook that cannot run lets every call through silently.";
     bar.append(hooks);
   }
   if (state.merge?.refused) {

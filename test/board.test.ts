@@ -49,3 +49,12 @@ test('a later step prompt moves the card to the new step; the phase lists every 
   assert.deepEqual(sandbox.steps, ['s1', 's2']);
   assert.equal(board.phases.find(p => p.name === 'A2')!.columns.developer[0].step, 'A2');
 });
+
+test('an auditor\'s number is not a step of the phase', () => {
+  const board = buildBoard([
+    chat('dev', '[Z2 director → developer Z2a] reply-to: x', 1, 2),
+    chat('aud', '[Z2 director → auditor 2] reply-to: x', 2, 3),
+  ], new Map(), {});
+  assert.deepEqual(board.phases[0].columns.auditor.map(c => c.id), ['aud']);
+  assert.deepEqual(board.phases[0].steps, ['Z2a']);
+});

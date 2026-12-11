@@ -17,13 +17,13 @@ const LIMIT = 250000;
 
 const card = (id: string, role: ChatCard['role'], extra: Partial<ChatCard> = {}) => baseCard(id, { title: `Z2 ${id}`, role, phase: 'Z2', lastAt: t0, ...extra });
 
-function entry(from: ChatCard, to: ChatCard, at: number, extra: { cancelled?: boolean; whileWaiting?: boolean } = {}): RelayEntry {
+function entry(from: ChatCard, to: ChatCard, at: number, extra: { cancelled?: boolean; whileWaiting?: boolean; text?: string } = {}): RelayEntry {
   return {
     phase: 'Z2',
     from: { id: from.id, title: from.title, role: from.role },
     to: { id: to.id, title: to.title, role: to.role },
     message: {
-      key: `${from.id}:${at}`, at, kind: 'send', text: '', cancelled: !!extra.cancelled, whileWaiting: !!extra.whileWaiting,
+      key: `${from.id}:${at}`, at, kind: 'send', text: extra.text ?? '', cancelled: !!extra.cancelled, whileWaiting: !!extra.whileWaiting,
       changes: { added: 0, removed: 0, files: 0 },
     },
   };
@@ -53,12 +53,23 @@ test('no reply is awaited once answered, while working, while asking the owner, 
   }
 });
 
-test('a message needs no reply once its sender has moved on to another chat', () => {
-  // 19:46 in phase A1: the director approved the step's report, then created the auditors; the developer rightly stayed silent.
+test('a message needs no reply when marked so, or once its sender has moved on to another chat of the same role', () => {
   const dir = card('director', 'director', { lastAt: t0 + 2 * min });
   const dev = card('developer', 'developer', { lastAt: t0 + min });
   const auditor = card('auditor', 'auditor', { turnOpen: true });
+  // The audit's case: the director messages the developer, then creates an auditor; the developer's silence is real.
   awaitingReplies([dir, dev, auditor], [entry(dev, dir, t0 - min), entry(dir, dev, t0), entry(dir, auditor, t0 + min)]);
+  assert.deepEqual(dev.awaitingReply, { since: t0 + min, from: 'Z2 director' });
+  // 19:46 in phase A1: the same, but the approval closed the step; with the marker the developer rightly stays silent.
+  const closing = entry(dir, dev, t0, { text: '[Z2 director → developer] reply-to: x\nApproved; that ends Z2a.\n(no reply needed)' });
+  awaitingReplies([dir, dev, auditor], [entry(dev, dir, t0 - min), closing, entry(dir, auditor, t0 + min)]);
+  assert.equal(dev.awaitingReply, undefined);
+  // The marker counts only on a line of its own.
+  awaitingReplies([dir, dev], [entry(dir, dev, t0, { text: 'Reply, (no reply needed) is not meant here.' })]);
+  assert.notEqual(dev.awaitingReply, undefined);
+  // The director moved on to the next step's developer.
+  const dev2 = card('developer2', 'developer', { turnOpen: true });
+  awaitingReplies([dir, dev, dev2], [entry(dir, dev, t0), entry(dir, dev2, t0 + min)]);
   assert.equal(dev.awaitingReply, undefined);
   // The same approval with nothing after it: the director waits for the developer.
   awaitingReplies([dir, dev], [entry(dev, dir, t0 - min), entry(dir, dev, t0)]);

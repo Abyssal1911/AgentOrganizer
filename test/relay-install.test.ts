@@ -39,9 +39,10 @@ test('the copied hook script runs on its own inside the project', () => {
     const script = hookCommands(project, 250000).pre.match(/"([^"]+)"/)![1];
     const run = spawnSync(process.execPath, [script, 'pre'], {
       input: JSON.stringify({ session_id: 's', transcript_path: transcript, tool_name: 'Bash', tool_input: { command: 'git merge z2' } }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: project },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: project, TEMP: project, TMP: project, TMPDIR: project },
     });
     assert.equal(run.status, 2, run.stderr.toString());
+    assert.ok(fs.existsSync(path.join(project, 'agent-organizer', 'hooks')), 'the hook state stays in the test folder');
     assert.match(run.stderr.toString(), /no git merge/);
   } finally {
     fs.rmSync(project, { recursive: true, force: true });

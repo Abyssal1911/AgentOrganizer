@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { ChatCard, Override } from './board';
 import { detect, phaseName, Role, ROLES } from './classify';
-import { mergeBranch, mergeProposal } from './merge';
+import { mergeBranch, MergeOffer, mergeProposal, proposalStamp } from './merge';
 import { Notifier } from './notify';
 import { handoverPrompt } from './relay/hooks';
 import { hookHealth, ORGANIZER_DIR } from './relay/install';
@@ -20,6 +20,8 @@ const RESUMES_KEY = 'agentOrganizer.resumes';
 const PROJECT_KEY = 'agentOrganizer.project';
 const POLL_MS = 2000;
 const TITLES_MS = 15000;
+/** How long the board keeps a merge offer before asking git again; a new proposal is checked at once. */
+const MERGE_RECHECK_MS = 30000;
 
 type FromWebview =
   | { type: 'ready' | 'setupRelay' | 'copyDirectorPrompt' | 'openSettings' | 'merge' }
@@ -37,6 +39,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
   static readonly viewId = 'agentOrganizer.board';
 
   private view?: vscode.WebviewView;
+  private mergeOffer?: { key: string; at: number; offer?: MergeOffer };
   private watches = new Map<string, ProjectWatch>();
   private titles: VsCodeTitles;
   private titleMap = new Map<string, VsCodeChat>();
@@ -117,10 +120,19 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       selected: selected?.project.path,
       setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
       hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens),
-      merge: selected && mergeProposal(selected.project.path),
+      merge: selected && this.offer(selected.project.path),
       warnTokens: config.get<number>('warnTokens', 150000),
       ...settings,
     });
+  }
+
+  /** The merge offer, checked again only when a proposal changes or the last check is old: git takes about 170 ms. */
+  private offer(project: string): MergeOffer | undefined {
+    const key = `${project}|${proposalStamp(project)}`;
+    if (this.mergeOffer?.key !== key || Date.now() - this.mergeOffer.at > MERGE_RECHECK_MS) {
+      this.mergeOffer = { key, at: Date.now(), offer: mergeProposal(project) };
+    }
+    return this.mergeOffer.offer;
   }
 
   /** The owner's choice, else the first listed project. */
@@ -231,6 +243,7 @@ ${plan.message}
       return;
     }
     const result = mergeBranch(selected.project.path, plan);
+    this.mergeOffer = undefined;
     await (result.ok ? vscode.window.showInformationMessage(result.text) : vscode.window.showErrorMessage(result.text, { modal: true }));
     this.render();
   }
@@ -246,7 +259,7 @@ ${plan.message}
     all[key] = { ...all[key], [phase]: { step: view.clock.step, at: Date.now() } };
     await this.ctx.globalState.update(RESUMES_KEY, all);
     this.tick(true);
-    void vscode.window.showInformationMessage(`Relay of phase ${phase} resumed: step ${view.clock.step} gets a fresh ${view.caps.stepHours}-hour cap. `
+    void vscode.window.showInformationMessage(`Relay of phase ${phase} resumed: step ${view.clock.step} ${view.caps.stepHours === undefined ? 'may finish over the cost cap' : `gets a fresh ${view.caps.stepHours}-hour cap`}. `
       + 'Tell the director in its chat that it may go on.');
   }
 

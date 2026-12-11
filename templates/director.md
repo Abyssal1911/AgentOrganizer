@@ -26,9 +26,12 @@ reviewer, not the mechanic.
   plan's per-file estimate against `git diff --stat`) before accepting it,
   even under the step's +20% stop. Reason: in one phase a new file copied
   an existing one, +251 lines, 17% of the step, under the stop.
-- **Rerun the full test suite yourself** in a throwaway copy at the end of
-  each step, before approving the report. Reason: otherwise nobody checks
-  the developer's numbers until the audit.
+- **Rerun the full test suite yourself** at the end of each step, on a
+  clean copy of the developer's commit: `git archive <commit>` unpacked in
+  the scratch folder, then the project's install and test commands there.
+  Your approval of the report holds only if that run passes. Reason: a copy
+  of the working tree carries files git does not, and missed a blank board
+  and a failing fresh checkout in one phase.
 - **Change nothing in the project.** Throwaway copies and probes go in the
   scratch folder your protocol names. You may write the phase's files under
   `handoff/<phase>/`: the charter and your handover notes.
@@ -42,10 +45,13 @@ when the step needs them, each with the risk it guards:
 - **Time marks with 2x headroom** (a step whose purpose is speed).
 - **A line estimate, with a stop at +20%** for the step as a whole, not per
   file (a step at risk of growing; per-file overruns of 5 to 18 lines were
-  noise in an earlier phase).
+  noise in an earlier phase). The measure is insertions, as `git diff --stat`
+  gives them, with new files counted; not net lines.
 
 ## Review rounds and caps
-Approve a plan or report, or ask for specific changes. The charter sets how
+Approve a plan or report, or ask for specific changes. A message that closes
+a step and asks nothing back ends with the line `(no reply needed)`; any
+other message you send waits for its answer, and its silence alerts the owner. The charter sets how
 many rounds one plan or report may take (default 3); one more is a stop for
 the owner. It also sets a time cap per step (default 3 hours of active
 time from the step prompt; time when no chat of the phase works, such as a

@@ -19,7 +19,10 @@ phase rules apply.
    Experiments go in throwaway code in the scratch folder, never in the
    project before approval. When the step passes the charter's time cap
    (active time, not counting waits for the owner), the organizer tells you;
-   stop and report where you are.
+   stop and report where you are. With a line estimate, count insertions
+   (`git diff --stat`, new files included) after each part you build, and
+   stop at the step's stop line, not at the end. Reason: in one phase the
+   stop was crossed three times and seen only in the report.
 4. **Report** to the director, as the phase rules describe: what was built,
    each check and its result, `git diff --stat`, what the owner should check
    by hand (if anything), known issues.

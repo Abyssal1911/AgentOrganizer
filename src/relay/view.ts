@@ -44,10 +44,10 @@ export interface Charter {
   line?: string;
   /** Review rounds allowed per plan or report. */
   rounds: number;
-  /** The caps the charter names; an absent one falls back to the owner's setting (none for cost). */
-  stepHours?: number;
+  /** The caps the charter names; an absent one falls back to the owner's setting (none for cost); null is "none". */
+  stepHours?: number | null;
   stepsPerRun?: number;
-  costUsd?: number;
+  costUsd?: number | null;
   /** Relative to the project. */
   file: string;
 }
@@ -123,14 +123,23 @@ export function readCharter(project: string, phase: string): Charter {
   const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
   return {
     status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file,
-    stepHours: number(/time cap[^:\n]*:\s*(\d+(?:\.\d+)?)\s*h/i.exec(text)?.[1]),
+    stepHours: cap(/time cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^([\d,]+(?:\.\d+)?)\s*(h|hours?|m|mins?|minutes?)\b/i, m => number(m[1])! / (/^m/i.test(m[2]) ? 60 : 1)),
     stepsPerRun: number(/steps per run[^:\n]*:\s*(\d+)/i.exec(text)?.[1]),
-    costUsd: number(/cost cap[^:\n]*:\s*\$\s*(\d+(?:\.\d+)?)/i.exec(text)?.[1]),
+    costUsd: cap(/cost cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^\$\s*([\d,]+(?:\.\d+)?)|^([\d,]+(?:\.\d+)?)\s*(?:dollars?|usd)\b/i, m => number(m[1] ?? m[2])!),
   };
 }
 
+/** A cap's value: "none" (or "no ...") is null, an amount in the pattern's units is read, anything else is undefined. */
+function cap(value: string | undefined, pattern: RegExp, read: (m: RegExpExecArray) => number): number | null | undefined {
+  if (/^(none|no)\b/i.test(value ?? '')) {
+    return null;
+  }
+  const m = pattern.exec(value?.trim() ?? '');
+  return m ? read(m) : undefined;
+}
+
 function number(text: string | undefined): number | undefined {
-  return text === undefined ? undefined : Number(text);
+  return text === undefined ? undefined : Number(text.replace(/,/g, ''));
 }
 
 /** The relay view of every phase that has relay messages or a charter. */
@@ -158,9 +167,9 @@ export function relayViews(
     }));
     // The charter's caps win: the chats read the charter, not the settings.
     const caps: Caps = {
-      stepHours: charter.stepHours ?? settings.stepHours,
+      stepHours: charter.stepHours === null ? undefined : charter.stepHours ?? settings.stepHours,
       stepsPerRun: charter.stepsPerRun ?? settings.stepsPerRun,
-      costUsd: charter.costUsd,
+      costUsd: charter.costUsd ?? undefined,
     };
     const { clock, stop } = relayLimits(group, caps, resumes[group.name], now);
     views.set(group.name, {

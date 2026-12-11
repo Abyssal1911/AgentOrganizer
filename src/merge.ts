@@ -47,12 +47,23 @@ function branchExists(project: string, name: string): boolean {
   return git(project, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`).code === 0;
 }
 
-/** The newest phase proposal, checked; undefined when there is none or its branch is already in the target. */
+/** The newest phase proposal not yet merged, checked; undefined when there is none. */
 export function mergeProposal(project: string): MergeOffer | undefined {
-  const file = newestProposal(project);
-  if (!file) {
-    return undefined;
+  for (const { file } of proposals(project)) {
+    const offer = checkOffer(project, file);
+    if (offer) {
+      return offer;
+    }
   }
+  return undefined;
+}
+
+/** Changes when a proposal is written, so a caller can keep the last offer until then. */
+export function proposalStamp(project: string): string {
+  return proposals(project).map(p => `${p.file}@${p.at}`).join('|');
+}
+
+function checkOffer(project: string, file: string): MergeOffer | undefined {
   const rel = path.relative(project, file).split(path.sep).join('/');
   const checked = checkProposal(project, fs.readFileSync(file, 'utf8'));
   if (typeof checked === 'string') {
@@ -68,17 +79,14 @@ export function mergeProposal(project: string): MergeOffer | undefined {
   return { file: rel, plan: { ...checked, uncommitted: uncommitted(project, checked.branch) } };
 }
 
-function newestProposal(project: string): string | undefined {
+/** Every phase's proposal, newest first. */
+function proposals(project: string): { file: string; at: number }[] {
   const handoff = path.join(project, 'handoff');
-  let newest: { file: string; at: number } | undefined;
-  for (const phase of fs.existsSync(handoff) ? fs.readdirSync(handoff) : []) {
-    const file = path.join(handoff, phase, PROPOSAL_FILE);
-    const at = fs.existsSync(file) ? fs.statSync(file).mtimeMs : -1;
-    if (at >= 0 && (!newest || at > newest.at)) {
-      newest = { file, at };
-    }
-  }
-  return newest?.file;
+  return (fs.existsSync(handoff) ? fs.readdirSync(handoff) : [])
+    .map(phase => path.join(handoff, phase, PROPOSAL_FILE))
+    .filter(file => fs.existsSync(file))
+    .map(file => ({ file, at: fs.statSync(file).mtimeMs }))
+    .sort((a, b) => b.at - a.at);
 }
 
 /** The proposal's branch, target and message, or why it is refused: exactly those three fields, naming two existing local branches. */

@@ -93,7 +93,8 @@ test('the hook script blocks with exit code 2', () => {
     const file = transcript(dir, 'dir', '[Z2 auditor] Audit phase Z2.');
     const run = (tool_input: Record<string, unknown>) => spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'relay', 'hooks.js'), 'pre'], {
       input: JSON.stringify({ session_id: 's', transcript_path: file, cwd: dir, tool_name: 'Bash', tool_input }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      // The hook keeps its state in the system temp folder: a test's own, not the one live chats use.
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, TEMP: dir, TMP: dir, TMPDIR: dir },
     });
     const blocked = run({ command: 'git push' });
     assert.equal(blocked.status, 2);
