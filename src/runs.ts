@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { AgentRole } from './conductor/protocol';
 import { conductorEnv } from './conductor/env';
-import { Decision, isAlive, listRuns, phaseDir, PhaseState, readState, safePhase, writeDecision } from './conductor/state';
+import { Decision, isAlive, listRuns, peekDecision, phaseDir, PhaseState, readState, safePhase, writeDecision } from './conductor/state';
 
 const KEY_SECRET = 'agentOrganizer.anthropicApiKey';
 /** The Agent SDK version the conductor is built against. */
@@ -43,21 +43,26 @@ export class Runs {
     }
   }
 
-  async start(project: string, phaseName: string, brief: string): Promise<void> {
+  /** Returns the phase's folder name once its run is launched. */
+  async start(project: string, phaseName: string, brief: string): Promise<string | undefined> {
     const phase = safePhase(phaseName);
     const dir = phaseDir(project, phase);
     if (readState(dir)) {
       void vscode.window.showWarningMessage(`Phase ${phase} has already run in this project. Resume it, or pick another name.`);
-      return;
+      return undefined;
     }
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '000-owner.md'), brief);
-    await this.launch(project, phase);
+    return (await this.launch(project, phase)) ? phase : undefined;
   }
 
   async resume(project: string, phase: string): Promise<void> {
-    // A stop left from when the conductor was not running would end the resumed run at once.
-    fs.rmSync(path.join(phaseDir(project, phase), 'decision.json'), { force: true });
+    // A stop left from when the conductor was not running would end the resumed
+    // run at once; any other decision is what the resumed run should act on.
+    const dir = phaseDir(project, phase);
+    if (peekDecision(dir)?.action === 'stop') {
+      fs.rmSync(path.join(dir, 'decision.json'), { force: true });
+    }
     await this.launch(project, phase);
   }
 
@@ -71,18 +76,19 @@ export class Runs {
     writeDecision(phaseDir(project, phase), decision);
   }
 
-  private async launch(project: string, phase: string): Promise<void> {
+  /** Starts the conductor process; false when it could not be started. */
+  private async launch(project: string, phase: string): Promise<boolean> {
     const key = await this.ctx.secrets.get(KEY_SECRET);
     if (!key) {
       void vscode.window.showWarningMessage('Set your Anthropic API key first (Agent Organizer: Set Anthropic API Key).');
-      return;
+      return false;
     }
     let runtime: string;
     try {
       runtime = await this.runtime();
     } catch (e) {
       void vscode.window.showErrorMessage(`Could not install the Agent SDK: ${e instanceof Error ? e.message : String(e)}`);
-      return;
+      return false;
     }
     const config = vscode.workspace.getConfiguration('agentOrganizer');
     const args = [
@@ -107,6 +113,7 @@ export class Runs {
       windowsHide: true,
     });
     child.unref();
+    return true;
   }
 
   /** The folder holding the Agent SDK, installed with npm on first use. */

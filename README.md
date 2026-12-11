@@ -47,6 +47,23 @@ A run stops by itself at its budget (`phaseBudgetUsd`) or message limit
 (`maxMessagesPerPhase`); raise the setting and press **Resume**. Sessions past
 `limitTokens` hand over to a fresh session automatically.
 
+## The run window
+
+**Open run window** on a run (it also opens when a phase starts) shows the
+run like a chat: each agent's turn with who sent the message, the model, time
+worked, tool calls, files changed (hover the +/- for the list), the message
+and the report in brief, and every step. Click an edit to see it in a diff.
+
+At the bottom: the waiting message, and a box to message any agent. While an
+agent works, **Stop and send** interrupts it and sends your message instead.
+**Add files** adds file paths for the agent to read.
+
+At the top: **Approve every message** or **Only when needed**. In the second
+mode agents pass messages on by themselves and the run stops only for your
+questions and eye tests, the phase's end, auditor reports, errors and limits
+(and each new step, unless you untick that). A model per agent can be picked
+too; changing it mid-session re-reads that session at full price once.
+
 The conductor blocks git push, merge, rebase, clean, reset --hard and branch
 deletion; only the developer writes in the project; throwaway copies go to a
 scratch folder in the system temp directory.

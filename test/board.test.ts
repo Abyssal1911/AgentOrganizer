@@ -2,12 +2,12 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildBoard } from '../src/board';
 import { zeroUsage } from '../src/pricing';
-import { ChatStats } from '../src/transcripts';
+import { ChatStats, noChanges } from '../src/transcripts';
 
 const hour = 3600 * 1000;
 const chat = (id: string, firstPrompt: string, from: number, to: number, costUsd = 1): ChatStats => ({
   id, file: '', firstPrompt, firstAt: from * hour, lastAt: to * hour, calls: 1,
-  contextNow: 0, contextPeak: 0, totals: zeroUsage(), costUsd, lastReply: '', changes: { added: 0, removed: 0, files: 0 },
+  contextNow: 0, contextPeak: 0, totals: zeroUsage(), costUsd, lastReply: '', changes: noChanges(),
 });
 
 test('directors and auditors join the developer phase they overlap most', () => {

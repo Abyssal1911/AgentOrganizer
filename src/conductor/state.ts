@@ -62,6 +62,29 @@ export interface Decision {
   to?: AgentRole;
   text?: string;
   newSession?: boolean;
+  /** The text is the owner's own message, not (an edit of) the pending one. */
+  composed?: boolean;
+  /** Stop the agent that is working, then send this. */
+  interrupt?: boolean;
+}
+
+/** The run window's switches, read by the conductor before each step. */
+export interface Control {
+  /** Send agent-to-agent messages without waiting for the owner. */
+  autoApprove: boolean;
+  /** Even in auto mode, wait for the owner at each new step prompt. */
+  pauseAtNewStep: boolean;
+  /** Model per role; unset roles use the default. */
+  models: Partial<Record<AgentRole, string>>;
+}
+
+export function readControl(dir: string): Control {
+  const c = readJson<Partial<Control>>(path.join(dir, 'control.json')) ?? {};
+  return { autoApprove: c.autoApprove ?? false, pauseAtNewStep: c.pauseAtNewStep ?? true, models: c.models ?? {} };
+}
+
+export function writeControl(dir: string, control: Control): void {
+  writeJson(path.join(dir, 'control.json'), control);
 }
 
 export function phaseDir(project: string, phase: string): string {
@@ -93,6 +116,11 @@ export function takeDecision(dir: string): Decision | undefined {
     fs.rmSync(file, { force: true });
   }
   return decision;
+}
+
+/** The owner's waiting decision, left in place. */
+export function peekDecision(dir: string): Decision | undefined {
+  return readJson<Decision>(path.join(dir, 'decision.json'));
 }
 
 /** Every phase run in a project, newest first. */

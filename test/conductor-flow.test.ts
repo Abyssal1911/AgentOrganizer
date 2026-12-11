@@ -21,6 +21,11 @@ export function query({ prompt, options }) {
     const role = /^\\[\\S+ (director|developer|auditor)\\]/.exec(prompt)?.[1] ?? options.resume.split('-')[0];
     const id = options.resume ?? role + '-' + (++sessions);
     yield { type: 'system', subtype: 'init', session_id: id, apiKeySource: 'ANTHROPIC_API_KEY', model: options.model, permissionMode: options.permissionMode };
+    if (prompt.includes('SLOW')) {
+      // Works until the conductor stops it.
+      await new Promise(resolve => options.abortController.signal.addEventListener('abort', resolve));
+      return;
+    }
     const hook = await options.hooks.PreToolUse[0].hooks[0]({ tool_name: 'Bash', tool_input: { command: 'git push' } }, 't', { signal: new AbortController().signal });
     const reply = prompt.includes('Write a handover note') ? 'HANDOVER: review the plan next.'
       : role === 'developer' ? 'Plan from ' + id + '; git push: ' + hook.hookSpecificOutput.permissionDecision
@@ -98,7 +103,38 @@ test('a run stops at its budget before the next message', async () => {
   });
 });
 
-async function withRun(extraArgs: string[], body: (dir: string, exited: Promise<unknown>) => Promise<void>): Promise<void> {
+test('in auto mode agents go on by themselves until the owner is needed', async () => {
+  const control = { autoApprove: true, pauseAtNewStep: false, models: { developer: 'claude-sonnet-5-5' } };
+  await withRun([], async (dir, exited) => {
+    const done = await waitFor(dir, s => s.status === 'waiting');
+    assert.equal(done.pending!.phaseDone, true);
+    assert.equal(done.deliveries, 3);
+    assert.match(fs.readFileSync(path.join(dir, 'conductor.log'), 'utf8'), /developer session \S+ \(credential: ANTHROPIC_API_KEY, model: claude-sonnet-5-5/);
+    writeDecision(dir, { pendingId: done.pending!.id, action: 'finish' });
+    await exited;
+  }, { control });
+});
+
+test('the owner stops a working agent and sends a message instead', async () => {
+  await withRun([], async (dir, exited) => {
+    await waitFor(dir, s => s.status === 'working' && s.activity === 'director is working');
+    writeDecision(dir, { pendingId: -1, action: 'send', to: 'developer', text: 'Skip the plan; just add the line.', composed: true, interrupt: true });
+    const reply = await waitFor(dir, s => s.status === 'waiting');
+    assert.equal(reply.pending!.from, 'developer');
+    assert.deepEqual(reply.sessions.map(s => s.role), ['director', 'developer']);
+    assert.deepEqual(messageFiles(dir), ['000-owner.md', '001-owner.md', '002-developer.md']);
+    assert.equal(fs.readFileSync(path.join(dir, '001-owner.md'), 'utf8'), 'Skip the plan; just add the line.');
+    writeDecision(dir, { pendingId: reply.pending!.id, action: 'stop' });
+    await exited;
+    assert.equal(readState(dir)!.status, 'stopped');
+  }, { brief: 'SLOW: think for a long time.' });
+});
+
+async function withRun(
+  extraArgs: string[],
+  body: (dir: string, exited: Promise<unknown>) => Promise<void>,
+  options: { control?: object; brief?: string } = {},
+): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-flow-'));
   let child: ChildProcess | undefined;
   try {
@@ -108,7 +144,10 @@ async function withRun(extraArgs: string[], body: (dir: string, exited: Promise<
     const project = path.join(root, 'proj');
     const dir = path.join(project, 'handoff', 'T1');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, '000-owner.md'), 'Build T1.');
+    fs.writeFileSync(path.join(dir, '000-owner.md'), options.brief ?? 'Build T1.');
+    if (options.control) {
+      fs.writeFileSync(path.join(dir, 'control.json'), JSON.stringify(options.control));
+    }
     child = spawn(process.execPath, [
       path.join(__dirname, '..', 'src', 'conductor', 'main.js'),
       '--project', project, '--phase', 'T1', '--runtime', path.join(root, 'runtime'), ...extraArgs,

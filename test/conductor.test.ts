@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { conductorEnv } from '../src/conductor/env';
-import { applyDecision, pendingFor } from '../src/conductor/flow';
+import { applyDecision, autoApproves, pendingFor } from '../src/conductor/flow';
 import { forbiddenGit, guard, GuardContext } from '../src/conductor/guard';
 import { route } from '../src/conductor/protocol';
 
@@ -52,6 +52,24 @@ test('the owner\'s decisions', () => {
 
   assert.deepEqual(applyDecision(question, { pendingId: 6, action: 'stop' }), { end: 'stopped' });
   assert.deepEqual(applyDecision(question, { pendingId: 6, action: 'finish' }), { end: 'done' });
+});
+
+test('a message the owner composes is the owner\'s, even to the intended recipient', () => {
+  const plan = pendingFor(4, 'developer', 'Plan: ...', 'f');
+  assert.deepEqual(applyDecision(plan, { pendingId: 4, action: 'send', to: 'director', text: 'Ignore that plan.', composed: true }),
+    { delivery: { from: 'owner', to: 'director', text: 'Ignore that plan.', newSession: false, file: undefined } });
+});
+
+test('what auto mode sends without the owner', () => {
+  const on = { autoApprove: true, pauseAtNewStep: true, models: {} };
+  assert.equal(autoApproves(pendingFor(1, 'developer', 'Report', 'f'), on), true);
+  assert.equal(autoApproves(pendingFor(1, 'director', 'OK.\n@@TO developer\nGo on.', 'f'), on), true);
+  assert.equal(autoApproves(pendingFor(1, 'director', 'Next.\n@@TO new-developer\nStep Z2: ...', 'f'), on), false);
+  assert.equal(autoApproves(pendingFor(1, 'director', 'Next.\n@@TO new-developer\nStep Z2: ...', 'f'), { ...on, pauseAtNewStep: false }), true);
+  assert.equal(autoApproves(pendingFor(1, 'director', 'Q.\n@@TO owner\nWhich speed?', 'f'), on), false);
+  assert.equal(autoApproves(pendingFor(1, 'director', 'Done.\n@@PHASE-DONE\nAll built.', 'f'), on), false);
+  assert.equal(autoApproves(pendingFor(1, 'auditor', 'Verdict', 'f'), on), false);
+  assert.equal(autoApproves(pendingFor(1, 'developer', 'Report', 'f'), { ...on, autoApprove: false }), false);
 });
 
 test('git actions the owner keeps', () => {

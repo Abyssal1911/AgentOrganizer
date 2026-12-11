@@ -2,7 +2,7 @@
   "name": "agent-organizer",
   "displayName": "Agent Organizer",
   "description": "Groups director, developer and auditor chats by phase and shows each chat's token use.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "abyssal1911",
   "private": true,
   "license": "UNLICENSED",

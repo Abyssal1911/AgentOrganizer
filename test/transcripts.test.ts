@@ -88,7 +88,10 @@ test('counts lines changed in the project and when each call was sent', () => {
     assistant('m2', '2026-12-11T08:02:00Z', usage(1, 100, 10, 1), [{ type: 'text', text: 'Done.' }]),
     '',
   ].join('\n'));
-  assert.deepEqual(log.stats.changes, { added: 4 + 3, removed: 3, files: 2 });
+  assert.deepEqual(log.stats.changes, {
+    added: 4 + 3, removed: 3, files: 2,
+    byFile: [{ file: 'sim/Zombies.cs', added: 4, removed: 3 }, { file: 'sim/new.cs', added: 3, removed: 0 }],
+  });
   // m2 was sent right after the last tool result, not when its reply was written.
   assert.equal(log.stats.lastCallAt, Date.parse('2026-12-11T08:00:45Z'));
 });

@@ -4,11 +4,12 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type * as Sdk from '@anthropic-ai/claude-agent-sdk' with { 'resolution-mode': 'import' };
 import { projectSlug } from '../store';
+import { describeTool } from '../timeline';
 import { ChatLog } from '../transcripts';
-import { applyDecision, pendingFor } from './flow';
+import { applyDecision, autoApproves, pendingFor } from './flow';
 import { guard, GuardContext } from './guard';
-import { AgentRole, framed, handoverRequest, phaseOpening, scratchDir, sessionOpening } from './protocol';
-import { Delivery, isAlive, phaseDir, PhaseState, readState, takeDecision, writeState } from './state';
+import { AgentRole, framed, handoverRequest, MESSAGE_SEPARATOR, phaseOpening, scratchDir, sessionOpening } from './protocol';
+import { Decision, Delivery, isAlive, peekDecision, Pending, phaseDir, PhaseState, readControl, readState, takeDecision, writeState } from './state';
 
 /**
  * The conductor: one background process per phase run. It delivers approved
@@ -57,13 +58,9 @@ async function main(): Promise<void> {
   try {
     await conductor.run();
   } catch (e) {
-    if (e instanceof StoppedError) {
-      conductor.stoppedMidTurn(e);
-    } else {
-      state.status = 'error';
-      state.activity = `Error: ${e instanceof Error ? e.message : String(e)}`;
-      log(state.activity);
-    }
+    state.status = 'error';
+    state.activity = `Error: ${e instanceof Error ? e.message : String(e)}`;
+    log(state.activity);
   }
   state.pid = undefined;
   writeState(dir, state);
@@ -108,15 +105,19 @@ class Conductor {
           this.update('stopped', limit);
           return;
         }
-        await this.deliver(s.delivery);
-        s.delivery = undefined;
-      } else if (s.pending) {
-        this.update('waiting', s.pending.to === 'owner' ? 'waiting for your answer' : 'waiting for your approval');
-        const decision = await this.nextDecision();
-        if (decision.pendingId !== s.pending.id) {
-          continue;
+        try {
+          await this.deliver(s.delivery);
+          s.delivery = undefined;
+        } catch (e) {
+          if (!(e instanceof StoppedError)) {
+            throw e;
+          }
+          this.stoppedMidTurn(e);
         }
-        const outcome = applyDecision(s.pending, decision);
+      } else if (s.pending) {
+        const pending = s.pending;
+        const decision = await this.nextDecision(pending);
+        const outcome = applyDecision(pending, decision);
         s.pending = undefined;
         if ('end' in outcome) {
           this.update(outcome.end, outcome.end === 'done' ? 'phase finished' : 'stopped by the owner');
@@ -132,24 +133,30 @@ class Conductor {
   }
 
   /**
-   * The owner stopped a session mid-turn: the message is not re-sent on
-   * resume; instead the owner says what that role should do next.
+   * The owner stopped a session mid-turn. With a message to send instead,
+   * that goes next; otherwise the run stops and, on resume, waits for the
+   * owner to say what that role should do (the message is not re-sent).
    */
-  stoppedMidTurn(e: StoppedError): void {
+  private stoppedMidTurn(e: StoppedError): void {
     const s = this.state;
     if (e.sessionId && s.current[e.role] !== e.sessionId) {
       s.current[e.role] = e.sessionId;
       s.sessions.push({ role: e.role, id: e.sessionId, startedAt: Date.now() });
     }
     s.delivery = undefined;
+    this.refreshCost();
+    this.log(e.message);
+    if (e.instead) {
+      s.delivery = { from: 'owner', to: e.instead.to ?? e.role, text: e.instead.text ?? '', newSession: false };
+      this.update('working', `the owner's message goes to the ${s.delivery.to}`);
+      return;
+    }
     s.counter++;
     s.pending = {
       id: s.counter, from: e.role, to: 'owner', newSession: false, phaseDone: false, file: '',
       text: `The ${e.role} was stopped mid-turn. Write what it should do next and send it to the ${e.role}.`, note: '',
     };
-    this.refreshCost();
     this.update('stopped', e.message);
-    this.log(e.message);
   }
 
   private overLimit(): string | undefined {
@@ -181,7 +188,7 @@ class Conductor {
     }
     const prompt = session
       ? message
-      : `${sessionOpening(role, s.phase, this.args.project, readRoleFile(this.args.project, role), handover)}\n\n---\n\n${message}`;
+      : `${sessionOpening(role, s.phase, this.args.project, readRoleFile(this.args.project, role), handover)}${MESSAGE_SEPARATOR}${message}`;
     this.update('working', `${role} is working`);
     const { reply, sessionId } = await this.turn(role, prompt, session);
     s.deliveries++;
@@ -198,8 +205,12 @@ class Conductor {
   /** One query to a role's session; returns its final reply. */
   private async turn(role: AgentRole, prompt: string, resume: string | undefined): Promise<{ reply: string; sessionId: string }> {
     const abort = new AbortController();
+    let stop: Decision | undefined;
     const stopWatch = setInterval(() => {
-      if (fs.existsSync(path.join(this.dir, 'decision.json')) && takeStop(this.dir)) {
+      const d = peekDecision(this.dir);
+      if (d?.action === 'stop' || d?.interrupt) {
+        takeDecision(this.dir);
+        stop = d;
         this.log(`owner stopped the ${role} mid-turn`);
         abort.abort();
       }
@@ -208,7 +219,7 @@ class Conductor {
     const options: Sdk.Options = {
       cwd: this.args.project,
       resume,
-      model: this.args.model,
+      model: readControl(this.dir).models[role] || this.args.model,
       effort: this.args.effort as Sdk.Options['effort'],
       permissionMode: this.args.permissionMode as Sdk.PermissionMode,
       allowDangerouslySkipPermissions: this.args.permissionMode === 'bypassPermissions',
@@ -246,7 +257,7 @@ class Conductor {
           const tool = m.message.content.find(c => c.type === 'tool_use');
           if (tool && tool.type === 'tool_use') {
             lastActivity = Date.now();
-            this.update('working', `${role}: ${describeTool(tool.name, tool.input)}`);
+            this.update('working', `${role}: ${tool.name} ${describeTool(tool.input)}`.trimEnd());
           }
         } else if (m.type === 'result') {
           if (m.subtype !== 'success' || m.is_error) {
@@ -260,15 +271,25 @@ class Conductor {
       clearInterval(stopWatch);
     }
     if (abort.signal.aborted) {
-      throw new StoppedError(role, sessionId);
+      throw new StoppedError(role, sessionId, stop?.interrupt ? stop : undefined);
     }
     throw new Error(`the ${role} session ended without a result`);
   }
 
-  private async nextDecision() {
+  /** The owner's decision on a pending message, or an automatic send in auto mode. */
+  private async nextDecision(p: Pending): Promise<Decision> {
+    let announced = false;
     for (;;) {
+      if (autoApproves(p, readControl(this.dir))) {
+        this.log(`auto-approved: ${p.from} to ${p.to}`);
+        return { pendingId: p.id, action: 'send' };
+      }
+      if (!announced) {
+        this.update('waiting', p.to === 'owner' ? 'waiting for your answer' : 'waiting for your approval');
+        announced = true;
+      }
       const decision = takeDecision(this.dir);
-      if (decision) {
+      if (decision && (decision.pendingId === p.id || decision.interrupt)) {
         return decision;
       }
       await new Promise(r => setTimeout(r, POLL_MS));
@@ -304,32 +325,11 @@ class Conductor {
   }
 }
 
-/** The owner stopped a session mid-turn. */
+/** The owner stopped a session mid-turn, possibly with a message to send instead. */
 class StoppedError extends Error {
-  constructor(readonly role: AgentRole, readonly sessionId: string) {
+  constructor(readonly role: AgentRole, readonly sessionId: string, readonly instead?: Decision) {
     super(`stopped by the owner while the ${role} was working`);
   }
-}
-
-/** True when the waiting decision is a stop; other decisions stay for later. */
-function takeStop(dir: string): boolean {
-  const file = path.join(dir, 'decision.json');
-  try {
-    if (JSON.parse(fs.readFileSync(file, 'utf8')).action === 'stop') {
-      fs.rmSync(file, { force: true });
-      return true;
-    }
-  } catch {
-    // Not written completely yet, or already taken.
-  }
-  return false;
-}
-
-function describeTool(name: string, input: unknown): string {
-  const i = (input ?? {}) as Record<string, unknown>;
-  const detail = String(i.command ?? i.file_path ?? i.pattern ?? i.description ?? '');
-  const short = detail.length > 70 ? detail.slice(0, 67) + '...' : detail;
-  return short ? `${name} ${short}` : name;
 }
 
 const ROLE_FILE_HEADER = `<!--

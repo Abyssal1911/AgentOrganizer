@@ -70,8 +70,29 @@ project, and later runs whole phases on its own through the Claude Agent SDK.
   variables and sets the owner's key from VS Code secret storage; each session
   must report `apiKeySource: ANTHROPIC_API_KEY` or the conductor stops it.
 
-## Stage 3: unattended phases
-- Same conductor without the approval clicks. The director decides technical
-  questions only; anything about the player's experience stops for the owner
-  (`OWNER-QUESTION` marker). Every failed check stops. A phase ends at
-  "committed on a branch, waiting for the owner's eye test".
+## Run window (built 2026-12-11)
+- An editor tab per run (`src/runWindow.ts`, `media/run.js`), opened from the
+  run card and when a phase starts. The feed is built from the run's session
+  transcripts (`src/timeline.ts`): one card per turn with sender, model, time
+  worked, tool calls, files changed (+/- with a per-file hover list), the
+  message and the report in brief, and every step. Clicking an edit opens a
+  VS Code diff rebuilt from the edit's record (`originalFile` plus the
+  change, or its patch hunks).
+- The dock holds the approval gate and a message box: pick an agent, add file
+  paths, send. While an agent works, sending stops it and sends the owner's
+  message instead (`interrupt`); while a message waits, it replaces that
+  message; when the conductor isn't running, acting resumes the run.
+- `handoff/<phase>/control.json`, written by the window and read by the
+  conductor before each step: approve every message or only when needed
+  (stage 3), pause at each new step, and a model per agent.
+
+## Stage 3: unattended phases (switch built 2026-12-11)
+- "Only when needed" sends agent-to-agent messages without the owner.
+  Questions for the owner (`@@TO owner`), the phase's end, auditor reports,
+  errors, budget and message limits always stop; new step prompts stop too
+  unless the owner turns that off. The eye test and merge stay with the owner.
+
+## Later
+- New-project wizard: an idea chat, then a project created with rules, scope,
+  plan, decisions and role files distilled from ZombieRTS2's lessons.
+- Run window: live streaming text, images and file contents as attachments.

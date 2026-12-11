@@ -130,6 +130,9 @@ export function handoverRequest(role: AgentRole, contextTokens: number): string 
     + 'and which files to read. Reply with the note only.';
 }
 
+/** Between a new session's opening instructions and its first message. */
+export const MESSAGE_SEPARATOR = '\n\n=== MESSAGE ===\n\n';
+
 /** How a message is framed for its recipient. */
 export function framed(from: Recipient, text: string, file?: string): string {
   const source = from === 'owner' ? 'The owner' : `The ${from}`;

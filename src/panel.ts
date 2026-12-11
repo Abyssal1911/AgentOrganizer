@@ -19,7 +19,7 @@ type FromWebview =
   | { type: 'copy' | 'open' | 'edit'; id: string }
   | { type: 'setKey' }
   | { type: 'startPhase'; phase: string; brief: string }
-  | { type: 'resumeRun' | 'stopRun'; phase: string }
+  | { type: 'resumeRun' | 'stopRun' | 'openRun'; phase: string }
   | { type: 'decide'; phase: string; decision: Decision }
   | { type: 'openFile'; file: string };
 
@@ -191,13 +191,20 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       return;
     }
     switch (m.type) {
-      case 'startPhase':
+      case 'startPhase': {
         if (!m.phase.trim() || !m.brief.trim()) {
           void vscode.window.showWarningMessage('A phase needs a name and a brief.');
           return;
         }
-        await this.runs.start(project, m.phase, m.brief);
+        const phase = await this.runs.start(project, m.phase, m.brief);
+        if (phase) {
+          await vscode.commands.executeCommand('agentOrganizer.openRun', project, phase);
+        }
         break;
+      }
+      case 'openRun':
+        await vscode.commands.executeCommand('agentOrganizer.openRun', project, m.phase);
+        return;
       case 'resumeRun':
         await this.runs.resume(project, m.phase);
         break;
@@ -271,6 +278,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
     const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'board.css'));
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'board.js'));
+    const common = webview.asWebviewUri(vscode.Uri.joinPath(media, 'common.js'));
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -282,13 +290,14 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
 <body>
 <div id="runs"></div>
 <div id="app"><p class="muted">Reading chats...</p></div>
+<script nonce="${nonce}" src="${common}"></script>
 <script nonce="${nonce}" src="${js}"></script>
 </body>
 </html>`;
   }
 }
 
-function projectsRoot(): string {
+export function projectsRoot(): string {
   const configured = vscode.workspace.getConfiguration('agentOrganizer').get<string>('claudeProjectsDir');
   return configured || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 }

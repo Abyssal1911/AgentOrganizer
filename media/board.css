@@ -344,3 +344,56 @@ pre.message {
   background: var(--vscode-charts-orange);
   color: var(--vscode-editor-background);
 }
+
+/* The per-file list shown while hovering a chat's +/- line */
+
+.changes-hover {
+  position: relative;
+  cursor: default;
+}
+
+.file-list {
+  display: none;
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  top: 100%;
+  min-width: 220px;
+  max-width: 420px;
+  max-height: 300px;
+  overflow: auto;
+  padding: 4px 6px;
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-panel-border));
+  border-radius: 3px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4));
+}
+
+.changes-hover:hover .file-list {
+  display: block;
+}
+
+.file-row {
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+}
+
+.file-row .changes {
+  min-width: 80px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-note {
+  margin-top: 4px;
+  white-space: normal;
+  font-size: 0.85em;
+}

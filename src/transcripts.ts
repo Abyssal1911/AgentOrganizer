@@ -1,5 +1,5 @@
-import * as fs from 'fs';
-import { isInside } from './paths';
+import { editOf, FileEdit } from './edits';
+import { JsonlTail } from './jsonl';
 import { costOf, Usage, zeroUsage } from './pricing';
 
 /** Lines changed by the chat's own edit tools in files inside its project. */
@@ -7,6 +7,12 @@ export interface Changes {
   added: number;
   removed: number;
   files: number;
+  /** Per file, most lines changed first. */
+  byFile: FileEdit[];
+}
+
+export function noChanges(): Changes {
+  return { added: 0, removed: 0, files: 0, byFile: [] };
 }
 
 export interface ChatStats {
@@ -38,68 +44,44 @@ interface Call {
  * appended since the last one.
  */
 export class ChatLog {
-  private offset = 0;
-  private partial = '';
+  private tail: JsonlTail;
   private calls = new Map<string, Call>();
   private lastCallId?: string;
   private replyCallId?: string;
   private replyParts: string[] = [];
   private lastInputAt?: number;
-  private changedFiles = new Set<string>();
+  private fileEdits = new Map<string, FileEdit>();
   readonly stats: ChatStats;
 
   constructor(readonly file: string, id: string) {
+    this.tail = new JsonlTail(file);
     this.stats = {
       id, file, firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
-      totals: zeroUsage(), costUsd: 0, lastReply: '', changes: { added: 0, removed: 0, files: 0 },
+      totals: zeroUsage(), costUsd: 0, lastReply: '', changes: noChanges(),
     };
   }
 
   /** Returns true when the transcript changed. */
   update(): boolean {
-    let size: number;
-    try {
-      size = fs.statSync(this.file).size;
-    } catch {
+    const read = this.tail.read();
+    if (!read) {
       return false;
     }
-    if (size < this.offset) {
+    if (read.reset) {
       this.reset();
     }
-    if (size === this.offset) {
-      return false;
-    }
-    const fd = fs.openSync(this.file, 'r');
-    try {
-      const buf = Buffer.alloc(size - this.offset);
-      fs.readSync(fd, buf, 0, buf.length, this.offset);
-      this.offset = size;
-      this.ingest(buf.toString('utf8'));
-    } finally {
-      fs.closeSync(fd);
-    }
+    read.rows.forEach(r => this.ingestRow(r));
+    this.summarize();
     return true;
   }
 
   /** Feeds raw transcript text; a trailing incomplete line waits for more. */
   ingest(text: string): void {
-    const lines = (this.partial + text).split('\n');
-    this.partial = lines.pop() ?? '';
-    for (const line of lines) {
-      if (line.trim()) {
-        this.ingestLine(line);
-      }
-    }
+    this.tail.parse(text).forEach(r => this.ingestRow(r));
     this.summarize();
   }
 
-  private ingestLine(line: string): void {
-    let r: any;
-    try {
-      r = JSON.parse(line);
-    } catch {
-      return;
-    }
+  private ingestRow(r: any): void {
     if (r.isSidechain) {
       return;
     }
@@ -115,38 +97,17 @@ export class ChatLog {
       if (prompt && !this.stats.firstPrompt) {
         this.stats.firstPrompt = prompt;
       }
-      if (r.toolUseResult && typeof r.cwd === 'string') {
-        this.ingestEdit(r.toolUseResult, r.cwd);
+      const edit = r.toolUseResult && typeof r.cwd === 'string' ? editOf(r.toolUseResult, r.cwd) : undefined;
+      if (edit) {
+        const key = edit.file.toLowerCase();
+        const total = this.fileEdits.get(key) ?? { file: edit.file, added: 0, removed: 0 };
+        total.added += edit.added;
+        total.removed += edit.removed;
+        this.fileEdits.set(key, total);
       }
     } else if (r.type === 'assistant') {
       this.ingestAssistant(r.message, at);
     }
-  }
-
-  /** Counts an Edit or Write result; files outside the project (probes, notes) don't count. */
-  private ingestEdit(t: any, cwd: string): void {
-    const file = typeof t?.filePath === 'string' ? t.filePath : '';
-    if (!file || !isInside(file, cwd)) {
-      return;
-    }
-    const c = this.stats.changes;
-    if (Array.isArray(t.structuredPatch) && t.structuredPatch.length) {
-      for (const hunk of t.structuredPatch) {
-        for (const line of hunk?.lines ?? []) {
-          if (line.startsWith('+')) {
-            c.added++;
-          } else if (line.startsWith('-')) {
-            c.removed++;
-          }
-        }
-      }
-    } else if (t.type === 'create' && typeof t.content === 'string') {
-      c.added += t.content.split('\n').length - (t.content.endsWith('\n') ? 1 : 0);
-    } else {
-      return;
-    }
-    this.changedFiles.add(file.toLowerCase());
-    c.files = this.changedFiles.size;
   }
 
   private ingestAssistant(m: any, at: number): void {
@@ -187,16 +148,11 @@ export class ChatLog {
 
   /** The file was rewritten from scratch: forget everything read so far. */
   private reset(): void {
-    this.offset = 0;
-    this.partial = '';
     this.calls.clear();
     this.lastCallId = this.replyCallId = this.lastInputAt = undefined;
     this.replyParts = [];
-    this.changedFiles.clear();
-    Object.assign(this.stats, {
-      firstPrompt: '', firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined,
-      changes: { added: 0, removed: 0, files: 0 },
-    });
+    this.fileEdits.clear();
+    Object.assign(this.stats, { firstPrompt: '', firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
   }
 
   private summarize(): void {
@@ -219,6 +175,13 @@ export class ChatLog {
     const last = this.lastCallId ? this.calls.get(this.lastCallId) : undefined;
     s.contextNow = last ? contextOf(last.usage) : 0;
     s.lastReply = this.replyParts.join('\n\n');
+    const byFile = [...this.fileEdits.values()].sort((a, b) => b.added + b.removed - a.added - a.removed);
+    s.changes = {
+      added: byFile.reduce((n, f) => n + f.added, 0),
+      removed: byFile.reduce((n, f) => n + f.removed, 0),
+      files: byFile.length,
+      byFile,
+    };
   }
 }
 
