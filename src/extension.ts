@@ -1,20 +1,14 @@
 import * as vscode from 'vscode';
 import { OrganizerPanel, projectsRoot } from './panel';
-import { Runs } from './runs';
-import { DiffDocuments, RunWindows } from './runWindow';
+import { setUpRelay } from './relay/setup';
 
 export function activate(ctx: vscode.ExtensionContext): void {
-  const runs = new Runs(ctx);
-  const panel = new OrganizerPanel(ctx, runs);
-  const diffs = new DiffDocuments();
-  const runWindows = new RunWindows(ctx, runs, diffs, projectsRoot);
+  const panel = new OrganizerPanel(ctx);
   ctx.subscriptions.push(
-    vscode.workspace.registerTextDocumentContentProvider(DiffDocuments.scheme, diffs),
-    vscode.commands.registerCommand('agentOrganizer.openRun', (project: string, phase: string) => runWindows.show(project, phase)),
     panel,
     vscode.window.registerWebviewViewProvider(OrganizerPanel.viewId, panel),
     vscode.commands.registerCommand('agentOrganizer.refresh', () => panel.refresh()),
-    vscode.commands.registerCommand('agentOrganizer.setApiKey', () => runs.setKey()),
+    vscode.commands.registerCommand('agentOrganizer.setupRelay', (project?: string) => setUpRelay(ctx, projectsRoot(), project)),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('agentOrganizer')) {
         panel.refresh();

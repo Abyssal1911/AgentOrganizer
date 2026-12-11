@@ -1,0 +1,200 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { phaseOf } from '../classify';
+import { Board, ChatCard } from '../board';
+import { safePhase } from './phase';
+import { ChatStats } from '../transcripts';
+import { RelayMessage } from './messages';
+
+/** A relay message placed on the board: its phase and both ends. */
+export interface RelayEntry {
+  message: RelayMessage;
+  phase: string;
+  from: End;
+  to: End;
+}
+
+interface End {
+  /** The card's transcript id, when the chat is on the board. */
+  id?: string;
+  chatId?: string;
+  title: string;
+  role: string;
+}
+
+/** One line of a phase's relay timeline. */
+export interface RelayLine {
+  at: number;
+  from: End;
+  to: End;
+  kind: 'send' | 'create';
+  /** The first line of the message after its header. */
+  summary: string;
+  changes: RelayMessage['changes'];
+  cancelled: boolean;
+  /** The mirrored copy, relative to the project. */
+  file?: string;
+}
+
+export interface Charter {
+  status: 'missing' | 'draft' | 'approved';
+  /** The charter's status line as written. */
+  line?: string;
+  /** Review rounds allowed per plan or report. */
+  rounds: number;
+  /** Relative to the project. */
+  file: string;
+}
+
+export interface Alert {
+  /** stop: the owner is needed; warn: worth a look. */
+  level: 'stop' | 'warn';
+  text: string;
+}
+
+export interface RelayView {
+  charter: Charter;
+  lines: RelayLine[];
+  /** Per developer chat (one step each): the plans and reports it sent. */
+  steps: { title: string; sent: number }[];
+  alerts: Alert[];
+  /** Per card id: the titles of the chats it exchanged messages with. */
+  links: Record<string, string[]>;
+}
+
+const DEFAULT_ROUNDS = 3;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+/** Every relay message, with its phase and both ends found on the board. */
+export function relayEntries(board: Board, chats: ChatStats[]): RelayEntry[] {
+  const cards = allCards(board);
+  const byId = new Map(cards.map(c => [c.id, c]));
+  const byChatId = new Map(cards.filter(c => c.vscodeChatId).map(c => [c.vscodeChatId!.toLowerCase(), c]));
+  const out: RelayEntry[] = [];
+  for (const chat of chats) {
+    const sender = byId.get(chat.id);
+    for (const message of chat.relay) {
+      const receiver = message.toChatId ? byChatId.get(message.toChatId) : undefined;
+      const phase = message.header?.phase ? phaseOf(message.header.phase) : sender?.phase;
+      if (!phase || (!message.header && !sender?.inRelay)) {
+        continue;
+      }
+      out.push({
+        message,
+        phase,
+        from: end(sender, message.header?.from, chat.id),
+        to: end(receiver, message.header?.to, message.toChatId),
+      });
+    }
+  }
+  return out.sort((a, b) => a.message.at - b.message.at);
+}
+
+/** The phase's charter, read from handoff/<phase>/charter.md. */
+export function readCharter(project: string, phase: string): Charter {
+  const file = `handoff/${safePhase(phase)}/charter.md`;
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(project, file), 'utf8');
+  } catch {
+    return { status: 'missing', rounds: DEFAULT_ROUNDS, file };
+  }
+  const line = /^\s*Status:\s*(.+)$/im.exec(text)?.[1].trim();
+  const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
+  return { status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file };
+}
+
+/** The relay view of every phase that has relay messages or a charter. */
+export function relayViews(
+  board: Board,
+  entries: RelayEntry[],
+  files: Map<string, string>,
+  charterOf: (phase: string) => Charter,
+  limitTokens: number,
+  now = Date.now(),
+): Map<string, RelayView> {
+  const views = new Map<string, RelayView>();
+  for (const group of board.phases) {
+    const mine = entries.filter(e => e.phase === group.name);
+    const charter = charterOf(group.name);
+    if (!mine.length && charter.status === 'missing') {
+      continue;
+    }
+    const cards = Object.values(group.columns).flat();
+    const steps = group.columns.developer.map(dev => ({
+      title: dev.title,
+      sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled).length,
+    }));
+    views.set(group.name, {
+      charter,
+      lines: mine.map(e => ({
+        at: e.message.at,
+        from: e.from,
+        to: e.to,
+        kind: e.message.kind,
+        summary: summary(e.message.text),
+        changes: e.message.changes,
+        cancelled: e.message.cancelled,
+        file: files.get(e.message.key),
+      })),
+      steps,
+      alerts: alerts(cards, mine, charter, steps, limitTokens, now),
+      links: links(mine),
+    });
+  }
+  return views;
+}
+
+function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], limitTokens: number, now: number): Alert[] {
+  const out: Alert[] = [];
+  if (entries.length && charter.status !== 'approved') {
+    out.push({ level: 'stop', text: `Chats are messaging each other, but the charter is ${charter.status === 'missing' ? 'missing' : 'not marked approved'}.` });
+  }
+  for (const c of cards) {
+    if (c.waitingForOwner) {
+      const cold = c.lastCallAt !== undefined && now - c.lastCallAt > CACHE_TTL_MS;
+      out.push({ level: 'stop', text: `${c.title} waits for your answer${cold ? ' (cache cold: your answer re-reads the whole chat)' : ''}.` });
+    }
+    if (c.wokenWhileWaiting) {
+      out.push({ level: 'warn', text: `${c.title} got ${c.wokenWhileWaiting} chat message(s) while waiting for you; check it did not act on them.` });
+    }
+    if (c.contextNow >= limitTokens) {
+      out.push({ level: 'warn', text: `${c.title} is past the size limit (${Math.round(c.contextNow / 1000)}k); it should hand over.` });
+    }
+  }
+  // A step's plan and report may each take the charter's rounds.
+  for (const s of steps.filter(s => s.sent > 2 * charter.rounds)) {
+    out.push({ level: 'stop', text: `${s.title} sent ${s.sent} plans and reports; the charter allows ${charter.rounds} review rounds for each.` });
+  }
+  return out;
+}
+
+function links(entries: RelayEntry[]): Record<string, string[]> {
+  const out: Record<string, Set<string>> = {};
+  const add = (a: End, b: End) => {
+    if (a.id) {
+      (out[a.id] ??= new Set()).add(b.title);
+    }
+  };
+  for (const e of entries) {
+    add(e.from, e.to);
+    add(e.to, e.from);
+  }
+  return Object.fromEntries(Object.entries(out).map(([id, titles]) => [id, [...titles]]));
+}
+
+function end(card: ChatCard | undefined, headerRole: string | undefined, chatId: string | undefined): End {
+  return card
+    ? { id: card.id, chatId: card.vscodeChatId, title: card.title, role: card.role }
+    : { chatId, title: headerRole ? `a ${headerRole} chat` : 'another chat', role: headerRole ?? 'other' };
+}
+
+function summary(text: string): string {
+  const body = text.split('\n').slice(/^\s*\[[^\]]*\]/.test(text) ? 1 : 0);
+  const line = body.find(l => l.trim())?.trim() ?? '';
+  return line.length > 120 ? line.slice(0, 117) + '...' : line;
+}
+
+function allCards(board: Board): ChatCard[] {
+  return [...board.unsorted, ...board.phases.flatMap(p => Object.values(p.columns).flat())];
+}

@@ -8,6 +8,7 @@ const hour = 3600 * 1000;
 const chat = (id: string, firstPrompt: string, from: number, to: number, costUsd = 1): ChatStats => ({
   id, file: '', firstPrompt, firstAt: from * hour, lastAt: to * hour, calls: 1,
   contextNow: 0, contextPeak: 0, totals: zeroUsage(), costUsd, lastReply: '', changes: noChanges(),
+  relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '',
 });
 
 test('directors and auditors join the developer phase they overlap most', () => {

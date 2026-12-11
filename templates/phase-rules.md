@@ -1,0 +1,57 @@
+# Phase rules
+
+These rules hold for every chat in a phase: director, developer and auditor.
+Each rule gives its reason, so you can apply it sensibly to cases it does not
+name. The project's own `CLAUDE.md` adds its project rules (architecture,
+determinism, test commands); where the two differ on who approves a plan,
+this file wins (rule 1).
+
+1. **Plan before building.** Post a short plan and build only after it is
+   approved. Approval comes from the owner, or from the director when the
+   phase charter (`handoff/<phase>/charter.md`, marked approved by the owner)
+   grants it. Reason: a plan costs minutes to fix, a build hours.
+
+2. **Ask when something is unclear.** Number the questions; give lettered
+   options plus a fill-in ("c) other: ___"). Answer questions in words, never
+   letters alone. Reason: in one phase the letters of a single question meant
+   different things in the director's and the developer's chats.
+
+3. **Clean code.** No one-off code, no dead code; extend what exists before
+   adding a near-copy. Keep files under about 400 lines and functions under
+   about 50. Tunables live in data, not in code. Reason: the project is built
+   step by step for a long time, and every shortcut is read again later.
+
+4. **Tests guard correctness with hard marks.** A test passes or fails on a
+   fact that must hold (counts, positions, invariants). Times and single
+   worst cases are reported, not marked, unless the step asks for a time mark
+   with 2x headroom. Reason: timings vary up to 2x between identical runs; a
+   phase lost hours to tests failing on timing noise.
+
+5. **Never say something works unless it was run.** Say what you ran and
+   what it showed. A mechanism you suggest but have not measured is labelled
+   "untested guess".
+
+6. **The report** after building: what was built; each check and its
+   result; the diff line count (`git diff --stat`); what the owner should
+   test by eye; known issues.
+
+7. **Stop for the owner** (the director decides when; the others bring these
+   to the director):
+   1. Anything about what the player sees or how the game plays: behaviour,
+      speeds, feel, look, step order. (The owner overruled the director on
+      all three such calls in one phase: paint over zombies, zombie speed,
+      and the order of two steps.)
+   2. Any change to the charter, `docs/scope.md`, or the order in
+      `docs/plan.md`.
+   3. A correctness check that still fails after the developer's measured fix.
+   4. More review rounds on one plan or report than the charter allows.
+   5. A cost or time cap reached; a chat that must hand over but cannot.
+   6. Eye tests, merges and pushes.
+   7. You are unsure.
+
+   Not a reason to stop: a test-helper bug that changes no mark, timing noise
+   within 2x headroom, a small line overrun, wording.
+
+8. **The owner keeps git's shared history.** Commit where the project's rules
+   allow it; never push, merge, rebase, reset --hard, clean or delete a
+   branch. A hook blocks these.

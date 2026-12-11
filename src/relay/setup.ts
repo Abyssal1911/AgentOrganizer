@@ -1,0 +1,126 @@
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { excludeHandoffFromGit } from './phase';
+import { projectSlug } from '../store';
+import { approvalConflicts, Conflict, FileChange, hookCommands, hookLibrary, ruleFiles, templateChanges, withHooks, writeChanges } from './install';
+
+const SETTINGS = '.claude/settings.local.json';
+
+/**
+ * "Agent Organizer: Set up project for phase relay": copies the templates and
+ * hook scripts into the project, installs the hooks once the owner has seen
+ * the change, and lists project rules that conflict with delegated approval
+ * without changing them.
+ */
+export async function setUpRelay(ctx: vscode.ExtensionContext, projectsRoot: string, project?: string): Promise<void> {
+  project ??= await pickProject();
+  if (!project) {
+    return;
+  }
+  const templates = templateChanges(ctx.asAbsolutePath('templates'), project);
+  const edited = templates.filter(t => t.state === 'changed');
+  let keep = new Set<string>();
+  if (edited.length) {
+    const answer = await vscode.window.showWarningMessage(
+      `${edited.length} template file(s) in the project differ from the organizer's version.`,
+      { modal: true, detail: `${edited.map(t => t.file).join('\n')}\n\nReplace them, or keep yours?` },
+      'Replace', 'Keep mine',
+    );
+    if (!answer) {
+      return;
+    }
+    if (answer === 'Keep mine') {
+      keep = new Set(edited.map(t => t.file));
+    }
+  }
+  const files = [...templates, ...hookLibrary(ctx.asAbsolutePath(path.join('out', 'src')), project)]
+    .filter(c => c.state !== 'same' && !keep.has(c.file));
+  writeChanges(project, files);
+  excludeHandoffFromGit(project);
+
+  const hooks = await installHooks(project);
+  const memory = path.join(projectsRoot, projectSlug(project), 'memory');
+  const conflicts = approvalConflicts(ruleFiles(project, memory), project);
+  const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: report(project, files, [...keep], hooks, conflicts) });
+  await vscode.window.showTextDocument(doc, { preview: true });
+}
+
+async function pickProject(): Promise<string | undefined> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length === 1) {
+    return folders[0].uri.fsPath;
+  }
+  if (folders.length) {
+    return (await vscode.window.showQuickPick(folders.map(f => ({ label: f.name, description: f.uri.fsPath })), { title: 'Project to set up for phase relay' }))?.description;
+  }
+  return (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: 'Set up for phase relay' }))?.[0]?.fsPath;
+}
+
+/** Shows the owner the settings change; returns what happened, for the report. */
+async function installHooks(project: string): Promise<string> {
+  const file = path.join(project, SETTINGS);
+  let current: Record<string, any> = {};
+  if (fs.existsSync(file)) {
+    try {
+      current = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return `Hooks not installed: ${SETTINGS} is not valid JSON. Fix it and run the setup again.`;
+    }
+  }
+  const limit = vscode.workspace.getConfiguration('agentOrganizer').get<number>('limitTokens', 250000);
+  const commands = hookCommands(project, limit);
+  const next = withHooks(current, commands);
+  if (JSON.stringify(next) === JSON.stringify(current)) {
+    return 'Hooks: already installed.';
+  }
+  const answer = await vscode.window.showInformationMessage(
+    `Install the phase relay's hooks in ${SETTINGS}?`,
+    {
+      modal: true,
+      detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, merge, rebase, clean, reset --hard and branch deletion, and project edits by the director or auditor.\n\n`
+        + `When a chat stops (${commands.stop}):\ntells a relay chat past ${Math.round(limit / 1000)}k tokens, once, to hand over.\n\n`
+        + 'Your other chats and the rest of the file are left as they are.',
+    },
+    'Install',
+  );
+  if (answer !== 'Install') {
+    return 'Hooks: not installed (you skipped them). The rules then rely on the role texts alone.';
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
+  const node = spawnSync('node', ['--version'], { shell: true, windowsHide: true });
+  return node.status === 0
+    ? `Hooks: installed in ${SETTINGS}.`
+    : `Hooks: installed in ${SETTINGS}, but \`node\` was not found on PATH. Install Node.js, or the hooks cannot run.`;
+}
+
+function report(project: string, files: FileChange[], kept: string[], hooks: string, conflicts: Conflict[]): string {
+  const lines = [
+    `# Phase relay set up in ${path.basename(project)}`,
+    '',
+    files.length ? `Written: ${files.filter(f => !f.file.includes('/lib/')).map(f => `\`${f.file}\``).join(', ') || 'the hook scripts'}.` : 'All files were up to date.',
+    ...(kept.length ? [`Kept your versions of: ${kept.map(f => `\`${f}\``).join(', ')}.`] : []),
+    hooks,
+    '`handoff/` is kept out of git status (`.git/info/exclude`).',
+    '',
+    'Start a phase: **Copy director prompt** at the top of the Agent Organizer, then paste it into a new chat in this project.',
+    '',
+    '## Project rules that conflict with the relay',
+  ];
+  if (!conflicts.length) {
+    lines.push('', 'None found.');
+  } else {
+    lines.push(
+      '',
+      'These lines make the developer wait for your own approval. In a relay, the director approves plans and reports',
+      'when an approved charter grants it (phase rules, rule 1), so a developer following these would stall.',
+      'Nothing was changed. If you want the relay to run, add a line to the project\'s rules such as:',
+      '"In a phase relay, the director\'s approval under an approved charter counts as mine."',
+      '',
+      ...conflicts.map(c => `- \`${c.file}:${c.line}\`: ${c.text}`),
+    );
+  }
+  return lines.join('\n') + '\n';
+}

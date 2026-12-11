@@ -1,0 +1,83 @@
+/* Phase relay */
+
+.relay {
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--vscode-charts-blue);
+  background: var(--vscode-editorWidget-background);
+}
+
+.relay-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.relay-head button {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border: none;
+  border-radius: 2px;
+  padding: 1px 6px;
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.charter-approved {
+  background: var(--vscode-charts-green);
+  color: var(--vscode-editor-background);
+}
+
+.charter-draft, .charter-missing {
+  background: var(--vscode-charts-yellow);
+  color: var(--vscode-editor-background);
+}
+
+.relay-alert {
+  margin-top: 4px;
+  padding-left: 6px;
+  border-left: 3px solid var(--vscode-charts-yellow);
+}
+
+.relay-alert.stop {
+  border-left-color: var(--vscode-charts-red);
+  font-weight: 600;
+}
+
+.timeline {
+  margin-top: 6px;
+}
+
+.timeline summary {
+  cursor: pointer;
+}
+
+.relay-line {
+  display: flex;
+  gap: 6px;
+  padding: 1px 0;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+.relay-line.link {
+  cursor: pointer;
+}
+
+.relay-line.link:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.relay-line.cancelled .summary {
+  text-decoration: line-through;
+}
+
+.relay-line .ends {
+  font-weight: 600;
+}
+
+.relay-line .summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

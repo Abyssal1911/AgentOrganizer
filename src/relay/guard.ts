@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { isInside } from '../paths';
-import { AgentRole } from './protocol';
+import { AgentRole } from './phase';
 
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
@@ -13,16 +13,18 @@ export interface GuardContext {
   scratch: string;
   /** The project's memory notes, which every role may update. */
   memory: string;
+  /** The phase's handoff folder, where the director writes the charter and the auditor its reports. */
+  handoff?: string;
 }
 
 /**
- * The conductor's hard rules, checked before every tool call. Returns the
- * reason to deny the call, or undefined to let it through.
+ * The hard rules of a phase, checked before every tool call by the relay's
+ * hook. Returns the reason to deny the call, or undefined to let it through.
  */
 export function guard(ctx: GuardContext, toolName: string, input: Record<string, unknown>): string | undefined {
   if (SHELL_TOOLS.has(toolName)) {
     const git = forbiddenGit(String(input.command ?? ''));
-    return git && `Blocked by the conductor: no git ${git}. The owner does that; ask through the director.`;
+    return git && `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
   }
   if (WRITE_TOOLS.has(toolName)) {
     const target = String(input.file_path ?? input.notebook_path ?? '');
@@ -31,12 +33,12 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     }
     const file = path.resolve(ctx.project, target);
     if (isInside(file, ctx.project)) {
-      return ctx.role === 'developer'
+      return ctx.role === 'developer' || (ctx.handoff && isInside(file, ctx.handoff))
         ? undefined
-        : `Blocked by the conductor: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
+        : `Blocked by the Agent Organizer: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
     }
     if (!isInside(file, ctx.scratch) && !isInside(file, ctx.memory)) {
-      return `Blocked by the conductor: outside the project, write only under ${ctx.scratch}.`;
+      return `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
     }
   }
   return undefined;

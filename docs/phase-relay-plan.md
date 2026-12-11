@@ -1,7 +1,9 @@
 # Phase relay plan: autonomous phases in VS Code chats
 
-Status: planned 2026-12-11, not built. Written for the chat that implements
-it; read `docs/plan.md` first for what exists.
+Status: planned 2026-12-11; steps 0 to 3 built the same day, step 4 (the
+trial) not yet run. Read `docs/plan.md` first for what exists. Where the build
+differs from the plan below, "Step 0 results" and "As built" at the end say
+so and why.
 
 ## The owner's design (2026-12-11)
 
@@ -27,8 +29,8 @@ has (verified 2026-12-11: a chat created with `create_session` had
 `send_message`, `create_session`, `get_session_context` and `list_sessions`,
 and its queued message arrived in the target chat once that chat was free).
 
-The Agent SDK conductor and the run window stay as they are, as the
-optional fully unattended mode on the Anthropic key. Don't extend them here.
+(The plan kept the Agent SDK conductor as an optional unattended mode; the
+owner removed it, with the run window, on 2026-12-11. See "As built".)
 
 ## Decisions
 
@@ -234,3 +236,58 @@ used until the organizer is finished.
    The director passes no model when it creates chats (6).
 4. ZombieRTS2 is not touched until the organizer is finished; the trial uses
    a sandbox project (build order 4).
+
+## Step 0 results (2026-12-11)
+Run in the AgentOrganizer folder with throwaway chats, all deleted after.
+- **0a, hooks: yes.** A PreToolUse hook in `.claude/settings.local.json`
+  blocked `echo organizer-hook-test` in a chat created with `create_session`,
+  and showed the hook's reason to the chat. A running chat picked up the new
+  settings without a restart.
+- **0b, Stop hook: yes.** A Stop hook returning `decision: block` with a reason
+  made the chat continue with the instruction; the second stop came with
+  `stop_hook_active: true`, so the hook can avoid loops.
+- **0c, model: as planned.** A chat created with no model ran
+  `claude-opus-5-5`, its creator's model (only Opus was tested, as a Sonnet
+  creator could not run). The tool's model names are the chat window's
+  (`claude-sonnet-5.5`), not API ids, and **naming one can change the
+  provider**: that chat ran on `copilotcli`, which writes no transcript the
+  organizer can read, and it waited for the owner's approval before using
+  `create_session`. So the director passes no model. Whether the owner can
+  switch a created chat's model in its window was not confirmed.
+- **0d, waiting: it depends how the chat waits.** A chat that ended its turn
+  with a plain-text question was started at once by a queued message, without
+  the owner. A chat waiting in the AskUserQuestion tool (or for a tool
+  approval) held the queued message as pending; after the owner answered, the
+  held message ran.
+
+## As built (2026-12-11)
+- **Stopping for the owner (changes 4).** The owner's VS Code shows
+  AskUserQuestion without a fill-in box, so the director asks in plain text,
+  starting with the header `[<phase> director → owner]`. Because a queued
+  message can still start it (0d), the protocol says: a message that arrives
+  while waiting is noted, not acted on. The organizer reads the header and
+  shows "waits for you", and warns when a message reached a waiting chat. VS
+  Code itself shows such a chat as idle, not as waiting for input.
+- **Hooks (8)** go in `.claude/settings.local.json`, not `settings.json`: the
+  commands hold this machine's absolute paths. They run the organizer's own
+  compiled guard (`src/relay/guard.ts`) and transcript reader, copied with
+  the modules they need into `.claude/agent-organizer/lib/`, and act only in
+  relay chats: a relay tag in the first message, or a director's check-in. The director and auditor may
+  write under `handoff/<phase>/` (charter, handovers, audit reports).
+- **No conductor.** The owner removed the Agent SDK conductor and its UI, so
+  "point the SDK conductor's role files at the same folder" no longer applies.
+- **Starting a director (1, 2).** No `/director` command: the panel's **Copy
+  director prompt** copies `templates/director-prompt.md`, which needs no
+  fill-in. The director asks which phase to plan, then checks in with the line
+  `[<phase> director]` at the start of a reply; the board and the hooks place
+  the chat by that line.
+- **Review rounds (9)** are counted as the plans and reports each developer
+  chat sent the director; the alert fires above twice the charter's rounds (a
+  plan and a report may each take that many). The messages carry no
+  "approved / changes" marker, so a single plan's rounds are not counted apart.
+- **Charter status** is read from its `Status:` line; "approved ..." counts as
+  approved. Messages flowing without an approved charter raise an alert.
+- **Conflicts at setup** are found by wording in `CLAUDE.md`,
+  `CLAUDE.local.md`, `.claude/CLAUDE.md` and the project's memory notes
+  ("wait for ... approved", "approval gate", "approval before changes").
+  ZombieRTS2's gate (`CLAUDE.md`) and its `approval-before-changes` note match.

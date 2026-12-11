@@ -1,8 +1,8 @@
 {
   "name": "agent-organizer",
   "displayName": "Agent Organizer",
-  "description": "Groups director, developer and auditor chats by phase and shows each chat's token use.",
-  "version": "0.4.0",
+  "description": "Groups director, developer and auditor chats by phase, shows each chat's token use and status, and sets projects up for phase relays between VS Code chats.",
+  "version": "0.6.0",
   "publisher": "abyssal1911",
   "private": true,
   "license": "UNLICENSED",
@@ -11,6 +11,9 @@
   },
   "categories": [
     "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
   ],
   "main": "./out/src/extension.js",
   "contributes": {
@@ -39,8 +42,8 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "agentOrganizer.setApiKey",
-        "title": "Agent Organizer: Set Anthropic API Key"
+        "command": "agentOrganizer.setupRelay",
+        "title": "Agent Organizer: Set up project for phase relay"
       }
     ],
     "menus": {
@@ -55,6 +58,14 @@
     "configuration": {
       "title": "Agent Organizer",
       "properties": {
+        "agentOrganizer.projectFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Project folders the Agent Organizer shows, one path per item (for example `C:\\Users\\you\\Projects\\Game`). Only these appear in the project list."
+        },
         "agentOrganizer.warnTokens": {
           "type": "number",
           "default": 150000,
@@ -63,7 +74,7 @@
         "agentOrganizer.limitTokens": {
           "type": "number",
           "default": 250000,
-          "description": "Chat size in tokens at which a chat turns red. Conductor sessions past it hand over to a fresh session."
+          "description": "Chat size in tokens at which a chat turns red. Relay chats past it are told to hand over to a fresh chat."
         },
         "agentOrganizer.claudeProjectsDir": {
           "type": "string",
@@ -74,43 +85,6 @@
           "type": "string",
           "default": "",
           "description": "VS Code's agent session folder, used for chat titles. Empty means detect it."
-        },
-        "agentOrganizer.model": {
-          "type": "string",
-          "default": "claude-opus-5-5",
-          "description": "Model for conductor sessions (director, developer, auditor)."
-        },
-        "agentOrganizer.effort": {
-          "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ],
-          "default": "high",
-          "description": "Effort level for conductor sessions."
-        },
-        "agentOrganizer.permissionMode": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "acceptEdits",
-            "bypassPermissions"
-          ],
-          "default": "auto",
-          "description": "How conductor sessions get tool permissions. 'auto' lets a safety classifier approve routine actions. The conductor's own hard rules (no push or merge, writes only inside the project or its scratch folder) apply in every mode."
-        },
-        "agentOrganizer.phaseBudgetUsd": {
-          "type": "number",
-          "default": 50,
-          "description": "A phase run stops when its sessions' estimated cost reaches this many US dollars."
-        },
-        "agentOrganizer.maxMessagesPerPhase": {
-          "type": "number",
-          "default": 60,
-          "description": "A phase run stops after this many messages delivered to agents."
         }
       }
     }
@@ -122,7 +96,6 @@
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.341",
     "@types/node": "^24.0.0",
     "@types/vscode": "~1.100.0",
     "@vscode/vsce": "^3.0.0",

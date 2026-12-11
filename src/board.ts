@@ -1,6 +1,7 @@
 import { detect, phaseOf, Role } from './classify';
 import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
+import type { RelayView } from './relay/view';
 import { Changes, ChatStats } from './transcripts';
 
 export interface Override {
@@ -18,6 +19,13 @@ export interface ChatCard {
   phaseGuessed: boolean;
   overridden: boolean;
   archived: boolean;
+  /** The first message carries a relay tag: the chat is part of a phase relay. */
+  inRelay: boolean;
+  /** Asked the owner (in a relay, or with the question tool) and has no answer yet. */
+  waitingForOwner: boolean;
+  wokenWhileWaiting: number;
+  /** Mid-turn: working, or a tool waits for approval. */
+  turnOpen: boolean;
   /** Set when the chat lives in VS Code's chat window. */
   vscodeChatId?: string;
   model?: string;
@@ -41,6 +49,8 @@ export interface PhaseGroup {
   lastAt: number;
   costUsd: number;
   columns: Record<Column, ChatCard[]>;
+  /** Set when the phase runs as a relay of VS Code chats. */
+  relay?: RelayView;
 }
 
 export interface Board {
@@ -91,7 +101,9 @@ export function buildBoard(
 }
 
 function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined): ChatCard {
-  const found = detect(s.firstPrompt);
+  // A tag in the first message places the chat; else the tag it checked in with; else its opening words.
+  const opening = detect(s.firstPrompt);
+  const found = opening.tagged || !s.checkIn ? opening : detect(s.checkIn);
   const role = o?.role ?? found.role;
   return {
     id: s.id,
@@ -102,6 +114,10 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
     archived: vs?.archived ?? false,
+    inRelay: !!found.tagged,
+    waitingForOwner: s.waitingForOwner || s.askingOwner,
+    wokenWhileWaiting: s.wokenWhileWaiting,
+    turnOpen: s.turnOpen,
     vscodeChatId: vs?.chatId,
     model: s.model,
     firstAt: s.firstAt,

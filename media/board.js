@@ -1,25 +1,29 @@
 // @ts-check
 const CACHE_TTL_MS = 5 * 60 * 1000;
+/** A turn with no new transcript line for this long may be stuck, or waiting for a tool approval. */
+const STALL_MS = 10 * 60 * 1000;
+/** The status strip shows chats active within this window. */
+const RECENT_MS = 24 * 3600 * 1000;
+/** Strip groups, most urgent first. */
+const STATUSES = [
+  { key: 'waiting', label: 'Waiting for you', hint: 'The chat asked you something. Open it and answer there.' },
+  { key: 'handover', label: 'Needs hand-over', hint: 'Past the size limit. Copy the hand-over prompt and paste it into the chat.' },
+  { key: 'working', label: 'Working', hint: 'Mid-turn: thinking, or running a tool.' },
+  { key: 'stalled', label: 'Stalled?', hint: 'Mid-turn, but nothing new for 10 minutes: a long command, or a tool waiting for your approval in the chat.' },
+  { key: 'idle', label: 'Idle', hint: 'Turn finished; nothing pending.' },
+];
 
 /** @type {any} */
 let state;
 let unsortedOpen = false;
-let earlierOpen = false;
-let runsKey = '';
 
 window.addEventListener('message', e => {
   if (e.data.type === 'board') {
     state = e.data;
-    // Runs are redrawn only when they change, so typing in a gate is never interrupted.
-    const key = JSON.stringify([state.runs, state.hasKey, state.projectPath, state.budgetUsd]);
-    if (key !== runsKey) {
-      runsKey = key;
-      renderRuns();
-    }
     render();
   }
 });
-// Idle times move on even when no transcript changes.
+// Idle times and statuses move on even when no transcript changes.
 setInterval(() => state && render(), 30000);
 // Cache countdowns tick in place, without redrawing the board.
 setInterval(() => document.querySelectorAll('[data-call-at]').forEach(n => updateCacheChip(/** @type {HTMLElement} */ (n))), 1000);
@@ -30,9 +34,19 @@ function render() {
   if (!app) {
     return;
   }
-  const { board, projects, selected } = state;
   const root = el('div');
-  root.append(header(projects, selected, board));
+  if (!state.projects.length) {
+    const empty = el('div', 'notice');
+    empty.append(
+      el('p', '', 'No projects to show yet. Add the folders of your projects in Settings, one path per item.'),
+      button('Add project folders', () => vscode.postMessage({ type: 'openSettings' })),
+    );
+    root.append(empty);
+    app.replaceChildren(root);
+    return;
+  }
+  const { board } = state;
+  root.append(header(board), statusStrip(board));
   if (!board.phases.length && !board.unsorted.length) {
     root.append(el('p', 'muted', 'No chats found for this project.'));
   }
@@ -52,107 +66,80 @@ function render() {
   app.replaceChildren(root);
 }
 
-// ---- Phase runs -----------------------------------------------------------
-
-function renderRuns() {
-  ensureNewPhaseForm();
-  const list = document.getElementById('run-list');
-  if (!list) {
-    return;
-  }
-  const root = el('div');
-  if (!state.hasKey) {
-    const notice = el('div', 'notice');
-    notice.append(el('span', '', 'Phase runs need your Anthropic API key. '), button('Set API key', () => vscode.postMessage({ type: 'setKey' })));
-    root.append(notice);
-  }
-  const isActive = (/** @type {any} */ r) => r.alive || r.status === 'waiting' || r.status === 'working' || (r.pending && r.status !== 'done');
-  const active = state.runs.filter(isActive);
-  const earlier = state.runs.filter((/** @type {any} */ r) => !isActive(r));
-  active.forEach((/** @type {any} */ r) => root.append(runCard(r)));
-  if (earlier.length) {
-    const details = el('details', 'unsorted');
-    details.open = earlierOpen;
-    details.addEventListener('toggle', () => { earlierOpen = details.open; });
-    details.append(el('summary', '', `Earlier runs (${earlier.length})`));
-    earlier.forEach((/** @type {any} */ r) => details.append(runCard(r)));
-    root.append(details);
-  }
-  list.replaceChildren(root);
-}
-
-/** Built once: the form keeps its text while runs redraw around it. */
-function ensureNewPhaseForm() {
-  const box = document.getElementById('runs');
-  if (!box || document.getElementById('new-phase')) {
-    return;
-  }
-  const details = /** @type {HTMLDetailsElement} */ (el('details', 'new-phase'));
-  details.id = 'new-phase';
-  details.open = !state.runs.length;
-  details.append(el('summary', '', 'Start a phase run'));
-  const name = /** @type {HTMLInputElement} */ (el('input'));
-  name.placeholder = 'Phase, e.g. Z2';
-  const brief = /** @type {HTMLTextAreaElement} */ (el('textarea'));
-  brief.rows = 5;
-  brief.placeholder = 'Brief for the director: what this phase must achieve, what to read first, anything to avoid.';
-  const start = button('Start phase', () => {
-    vscode.postMessage({ type: 'startPhase', phase: name.value, brief: brief.value });
-    name.value = '';
-    brief.value = '';
-    details.open = false;
-  });
-  details.append(name, brief, el('div', 'muted', 'The director writes the first step prompt; you approve every message before it is sent.'), start);
-  const list = el('div');
-  list.id = 'run-list';
-  box.replaceChildren(el('h2', 'section-title', 'Phase runs'), details, list);
-}
-
-function runCard(/** @type {any} */ r) {
-  const box = el('div', `run ${r.status}`);
-  const head = el('div', 'phase-head');
-  head.append(el('h2', '', `Run ${r.phase}`), el('span', `chip status-${r.status}`, r.status));
-  if (!r.alive && (r.status === 'working' || r.status === 'waiting')) {
-    head.append(el('span', 'chip status-error', 'conductor not running'));
-  }
-  head.append(el('span', 'muted right', `≈ ${money(r.costUsd)} of ${money(state.budgetUsd)} · ${r.deliveries} messages`));
-  box.append(head, el('div', 'activity', r.activity));
-
-  const actions = el('div', 'actions');
-  actions.append(button('Open run window', () => vscode.postMessage({ type: 'openRun', phase: r.phase })));
-  if (r.alive) {
-    actions.append(button('Stop', () => vscode.postMessage({ type: 'stopRun', phase: r.phase })));
-  } else if (r.status !== 'done') {
-    actions.append(button('Resume', () => vscode.postMessage({ type: 'resumeRun', phase: r.phase })));
-  }
-  box.append(actions);
-  if (r.pending && r.status !== 'done') {
-    box.append(gate(r, r.pending));
-  }
-  return box;
-}
-
-// ---- Chat board -----------------------------------------------------------
-
-function header(/** @type {any[]} */ projects, /** @type {string} */ selected, /** @type {any} */ board) {
+/** The project to show (its name is the title), its list price, the legend and the tools. */
+function header(/** @type {any} */ board) {
   const bar = el('div', 'header');
-  const select = /** @type {HTMLSelectElement} */ (el('select'));
-  for (const p of projects) {
+  const titleRow = el('div', 'title-row');
+  const select = /** @type {HTMLSelectElement} */ (el('select', 'project-select'));
+  for (const p of state.projects) {
     const option = /** @type {HTMLOptionElement} */ (el('option', '', p.label));
-    option.value = p.dir;
-    option.selected = p.dir === selected;
+    option.value = p.path;
+    option.title = p.path;
+    option.selected = p.path === state.selected;
     select.append(option);
   }
-  select.addEventListener('change', () => vscode.postMessage({ type: 'project', dir: select.value }));
-  bar.append(select, el('span', 'muted', `≈ ${money(board.costUsd)} at list price`));
+  select.title = 'The project to show. Add more in Settings, Agent Organizer, Project Folders.';
+  select.addEventListener('change', () => vscode.postMessage({ type: 'project', path: select.value }));
+  titleRow.append(select, el('span', 'muted', `≈ ${money(board.costUsd)} at list price`));
+
   const legend = el('div', 'legend muted');
   legend.append(
     dot('ok'), ` under ${tokens(state.warnTokens)}  `,
     dot('warn'), ` ${tokens(state.warnTokens)}+  `,
-    dot('limit'), ` ${tokens(state.limitTokens)}+ start a fresh chat`,
+    dot('limit'), ` ${tokens(state.limitTokens)}+ hand over to a fresh chat`,
   );
-  bar.append(legend);
+
+  const tools = el('div', 'actions');
+  const prompt = button('Copy director prompt', () => vscode.postMessage({ type: 'copyDirectorPrompt' }));
+  prompt.title = 'Copies the prompt that starts a phase. Paste it into a new chat in this project; the director asks which phase to plan.';
+  const setup = button(state.setUp ? 'Update relay files' : 'Set up phase relay', () => vscode.postMessage({ type: 'setupRelay' }));
+  setup.title = 'Copies the relay templates and hooks into this project, and lists project rules that conflict with the relay.';
+  tools.append(prompt, setup);
+  bar.append(titleRow, legend, tools);
   return bar;
+}
+
+/** Where every recently active chat stands, most urgent first. */
+function statusStrip(/** @type {any} */ board) {
+  const now = Date.now();
+  const cards = [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]
+    .filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
+  const strip = el('div', 'status');
+  if (!cards.length) {
+    strip.append(el('span', 'muted', 'No chats active in the last 24 hours.'));
+    return strip;
+  }
+  for (const s of STATUSES) {
+    const group = cards.filter(c => statusOf(c, now) === s.key);
+    if (!group.length) {
+      continue;
+    }
+    const row = el('div', `status-group ${s.key}`);
+    const label = el('span', 'status-label', `${s.label} (${group.length})`);
+    label.title = s.hint;
+    row.append(label);
+    for (const c of group) {
+      const pill = button(c.phase ? `${c.phase} ${c.role}: ${c.title}` : c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
+      pill.className = 'status-pill';
+      pill.title = `${s.hint}\nClick to open the chat.`;
+      row.append(pill);
+    }
+    strip.append(row);
+  }
+  return strip;
+}
+
+function statusOf(/** @type {any} */ c, /** @type {number} */ now) {
+  if (c.waitingForOwner) {
+    return 'waiting';
+  }
+  if (c.contextNow >= state.limitTokens) {
+    return 'handover';
+  }
+  if (c.turnOpen) {
+    return now - (c.lastAt ?? 0) > STALL_MS ? 'stalled' : 'working';
+  }
+  return 'idle';
 }
 
 function phaseSection(/** @type {any} */ phase) {
@@ -164,6 +151,9 @@ function phaseSection(/** @type {any} */ phase) {
   }
   head.append(el('span', 'muted right', `≈ ${money(phase.costUsd)}`));
   section.append(head);
+  if (phase.relay) {
+    section.append(relaySection(phase));
+  }
   const columns = el('div', 'columns');
   for (const role of COLUMNS) {
     const col = el('div', 'column');
@@ -178,14 +168,14 @@ function phaseSection(/** @type {any} */ phase) {
     if (!chats.length) {
       col.append(el('p', 'muted empty', 'none'));
     }
-    chats.forEach((/** @type {any} */ c, /** @type {number} */ i) => col.append(card(c, chats.length > 1 ? `#${i + 1}` : '')));
+    chats.forEach((/** @type {any} */ c, /** @type {number} */ i) => col.append(card(c, chats.length > 1 ? `#${i + 1}` : '', phase.relay?.links[c.id])));
     columns.append(col);
   }
   section.append(columns);
   return section;
 }
 
-function card(/** @type {any} */ c, /** @type {string} */ number) {
+function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {string[] | undefined} */ links) {
   const level = c.contextNow >= state.limitTokens ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
   const box = el('div', `card ${level}${c.archived ? ' archived' : ''}`);
   const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
@@ -212,6 +202,11 @@ function card(/** @type {any} */ c, /** @type {string} */ number) {
     updateCacheChip(cache);
     meta.append(cache);
   }
+  if (c.waitingForOwner) {
+    const waiting = el('span', 'chip alert', 'waits for you');
+    waiting.title = 'This chat asked you a question. Open it and answer there.';
+    meta.append(waiting);
+  }
   if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
     const alert = el('span', 'chip alert', 'edited the project');
     alert.title = `A ${c.role} should change nothing in the project.`;
@@ -232,6 +227,12 @@ function card(/** @type {any} */ c, /** @type {string} */ number) {
     + `fresh input ${tokens(c.totals.input)}, output ${tokens(c.totals.output)}${c.model ? `, ${c.model}` : ''}`;
   box.append(nums);
 
+  if (links?.length) {
+    const linked = el('div', 'nums muted', `↔ ${links.join(', ')}`);
+    linked.title = 'The chats this one exchanged relay messages with.';
+    box.append(linked);
+  }
+
   if (c.changes.files) {
     const changes = el('div', 'nums');
     changes.append(changesHover(c.changes));
@@ -244,6 +245,13 @@ function card(/** @type {any} */ c, /** @type {string} */ number) {
     button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id })),
     button('Edit', () => vscode.postMessage({ type: 'edit', id: c.id })),
   );
+  if (level === 'limit') {
+    const handover = button('Copy hand-over prompt', () => vscode.postMessage({ type: 'copyHandover', id: c.id }));
+    handover.title = c.inRelay
+      ? 'Tells the chat to write its handover, create its successor and pass on the link. Paste it into the chat.'
+      : 'Asks the chat for a prompt that starts a fresh chat where it left off. Paste it into the chat.';
+    actions.append(handover);
+  }
   box.append(actions);
   return box;
 }

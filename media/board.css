@@ -191,49 +191,12 @@ body {
   cursor: pointer;
 }
 
-/* Phase runs */
-
-.section-title {
-  margin: 10px 0 4px;
-  font-size: 1em;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--vscode-descriptionForeground);
-}
-
-input, textarea, select {
-  box-sizing: border-box;
-  background: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  font-family: inherit;
-  font-size: inherit;
-  padding: 3px 5px;
-}
-
-textarea {
-  display: block;
-  width: 100%;
-  margin: 4px 0;
-  resize: vertical;
-}
-
-.new-phase input {
-  width: 100%;
-  margin-top: 6px;
-}
-
-.new-phase summary, .gate-title {
-  font-weight: 600;
-}
-
 button {
   background: var(--vscode-button-background);
   color: var(--vscode-button-foreground);
   border: none;
   border-radius: 2px;
   padding: 3px 8px;
-  margin-top: 4px;
   cursor: pointer;
 }
 
@@ -241,81 +204,106 @@ button:hover {
   background: var(--vscode-button-hoverBackground);
 }
 
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .notice {
-  margin: 6px 0;
+  margin: 8px 0;
   padding: 6px;
   border-left: 3px solid var(--vscode-charts-yellow);
   background: var(--vscode-editorWidget-background);
 }
 
-.run {
-  margin-top: 8px;
-  border: 1px solid var(--vscode-panel-border);
-  border-left: 3px solid var(--vscode-charts-purple, var(--vscode-focusBorder));
-  border-radius: 4px;
-  padding: 6px 8px 8px;
+/* Header: the project as the title, its price, the legend, the tools */
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  width: 100%;
 }
 
-.activity {
-  margin-top: 3px;
-  font-family: var(--vscode-editor-font-family);
+.header .project-select {
+  font-size: 1.3em;
+  font-weight: 600;
+  max-width: 100%;
+}
+
+/* Status strip: where each recent chat stands */
+
+.status {
+  margin-top: 8px;
+}
+
+.status-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-left: 4px solid var(--status-color);
+}
+
+.status-label {
+  font-weight: 600;
+  margin-right: 4px;
+  cursor: help;
+}
+
+.status-pill {
+  background: none;
+  color: var(--vscode-foreground);
+  border: 1px solid var(--status-color);
+  border-radius: 10px;
+  padding: 1px 8px;
   font-size: 0.9em;
-  color: var(--vscode-descriptionForeground);
-  white-space: nowrap;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.status-working {
-  background: var(--vscode-charts-blue);
-  color: var(--vscode-editor-background);
+.status-pill:hover {
+  background: var(--vscode-list-hoverBackground);
 }
 
-.status-waiting {
-  background: var(--vscode-charts-yellow);
-  color: var(--vscode-editor-background);
+.status-group.waiting {
+  --status-color: var(--vscode-charts-red);
+  background: color-mix(in srgb, var(--vscode-charts-red) 18%, transparent);
+  padding: 6px;
+  animation: pulse 2s ease-in-out infinite;
 }
 
-.status-error, .status-stopped {
+.status-group.waiting .status-label {
+  font-size: 1.15em;
+  color: var(--vscode-charts-red);
+}
+
+.status-group.waiting .status-pill {
+  font-weight: 600;
   background: var(--vscode-charts-red);
   color: var(--vscode-editor-background);
 }
 
-.status-done {
-  background: var(--vscode-charts-green);
-  color: var(--vscode-editor-background);
+.status-group.handover {
+  --status-color: var(--vscode-charts-orange);
 }
 
-.gate {
-  margin-top: 8px;
-  padding: 6px;
-  border: 1px solid var(--vscode-charts-yellow);
-  border-radius: 4px;
+.status-group.working {
+  --status-color: var(--vscode-charts-blue);
 }
 
-.gate.inactive {
-  border-color: var(--vscode-panel-border);
+.status-group.stalled {
+  --status-color: var(--vscode-charts-yellow);
 }
 
-.note {
-  margin: 4px 0;
-  white-space: pre-wrap;
-  color: var(--vscode-descriptionForeground);
+.status-group.idle {
+  --status-color: var(--vscode-descriptionForeground);
 }
 
-pre.message {
-  margin: 4px 0;
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-family: var(--vscode-editor-font-family);
-  background: var(--vscode-textCodeBlock-background);
-  padding: 4px;
+@keyframes pulse {
+  50% {
+    background: color-mix(in srgb, var(--vscode-charts-red) 32%, transparent);
+  }
 }
 
 /* Lines changed and the cache countdown */

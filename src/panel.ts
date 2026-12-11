@@ -1,12 +1,15 @@
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { Board, buildBoard, ChatCard, Override } from './board';
-import { detect, Role, ROLES } from './classify';
-import { Decision } from './conductor/state';
-import { isAgentRole, Runs } from './runs';
-import { listProjects, Project, ProjectStore, projectSlug } from './store';
+import { ChatCard, Override } from './board';
+import { detect, phaseName, Role, ROLES } from './classify';
+import { Notifier } from './notify';
+import { handoverPrompt } from './relay/hooks';
+import { ORGANIZER_DIR } from './relay/install';
+import { listedProjects } from './store';
 import { VsCodeChat, VsCodeTitles } from './titles';
+import { ProjectWatch } from './watch';
 
 const OVERRIDES_KEY = 'agentOrganizer.overrides';
 const PROJECT_KEY = 'agentOrganizer.project';
@@ -14,227 +17,206 @@ const POLL_MS = 2000;
 const TITLES_MS = 15000;
 
 type FromWebview =
-  | { type: 'ready' }
-  | { type: 'project'; dir: string }
-  | { type: 'copy' | 'open' | 'edit'; id: string }
-  | { type: 'setKey' }
-  | { type: 'startPhase'; phase: string; brief: string }
-  | { type: 'resumeRun' | 'stopRun' | 'openRun'; phase: string }
-  | { type: 'decide'; phase: string; decision: Decision }
+  | { type: 'ready' | 'setupRelay' | 'copyDirectorPrompt' | 'openSettings' }
+  | { type: 'project'; path: string }
+  | { type: 'copy' | 'open' | 'edit' | 'copyHandover'; id: string }
   | { type: 'openFile'; file: string };
 
-/** The Board view: reads transcripts while visible and draws them by phase. */
+/**
+ * The Board view. Every listed project is read in the background, so the
+ * notifier can tell the owner when a chat needs them; the selected one is
+ * drawn while the view is visible.
+ */
 export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Disposable {
   static readonly viewId = 'agentOrganizer.board';
 
   private view?: vscode.WebviewView;
-  private store?: ProjectStore;
+  private watches = new Map<string, ProjectWatch>();
   private titles: VsCodeTitles;
   private titleMap = new Map<string, VsCodeChat>();
   private titlesAt = 0;
-  private board?: Board;
-  private poll?: NodeJS.Timeout;
-  private project?: Project;
-  private runsJson = '';
-  private hasKey = false;
+  private readonly poll: NodeJS.Timeout;
+  private readonly notifier: Notifier;
 
-  constructor(private readonly ctx: vscode.ExtensionContext, private readonly runs: Runs) {
+  constructor(private readonly ctx: vscode.ExtensionContext) {
     this.titles = new VsCodeTitles(sessionDataDir(ctx));
-    ctx.subscriptions.push(ctx.secrets.onDidChange(() => this.refresh()));
+    this.notifier = new Notifier(c => this.open(c), c => this.copyHandover(c));
+    this.poll = setInterval(() => this.tick(), POLL_MS);
+    this.tick(true);
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     const media = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
-    view.webview.html = this.html(view.webview, media);
+    view.webview.html = html(view.webview, media);
     view.webview.onDidReceiveMessage((m: FromWebview) => this.onMessage(m));
-    view.onDidChangeVisibility(() => this.watch());
+    view.onDidChangeVisibility(() => this.render());
     view.onDidDispose(() => {
       this.view = undefined;
-      this.watch();
     });
-    this.watch();
   }
 
   /** Re-reads everything and redraws. */
   refresh(): void {
-    this.store = undefined;
+    this.watches.clear();
     this.titlesAt = 0;
-    this.tick();
+    this.tick(true);
   }
 
   dispose(): void {
     clearInterval(this.poll);
-  }
-
-  private watch(): void {
-    clearInterval(this.poll);
-    this.poll = undefined;
-    if (this.view?.visible) {
-      this.poll = setInterval(() => this.tick(), POLL_MS);
-      this.tick(true);
-    }
+    this.notifier.dispose();
   }
 
   private tick(force = false): void {
-    if (!this.view?.visible) {
-      return;
+    const config = vscode.workspace.getConfiguration('agentOrganizer');
+    const projects = listedProjects(projectsRoot(), config.get<string[]>('projectFolders', []));
+    const next = new Map<string, ProjectWatch>();
+    for (const p of projects) {
+      const key = p.path.toLowerCase();
+      next.set(key, this.watches.get(key) ?? new ProjectWatch(p));
     }
-    const projects = listProjects(projectsRoot());
-    this.project = this.chooseProject(projects);
-    const dir = this.project?.dir;
-    if (this.store?.dir !== dir) {
-      this.store = dir ? new ProjectStore(dir) : undefined;
-      force = true;
-    }
-    let changed = this.store?.refresh() ?? false;
-    const runs = JSON.stringify(this.runs.list(this.projectPath()));
-    if (runs !== this.runsJson) {
-      this.runsJson = runs;
-      changed = true;
-    }
+    force ||= next.size !== this.watches.size || [...next.keys()].some(k => !this.watches.has(k));
+    this.watches = next;
     if (Date.now() - this.titlesAt > TITLES_MS) {
       this.titleMap = this.titles.read();
       this.titlesAt = Date.now();
-      changed = true;
+      force = true;
     }
-    if (changed || force) {
-      void this.render(projects);
+    const overrides = this.ctx.globalState.get<Record<string, Override>>(OVERRIDES_KEY, {});
+    const limitTokens = config.get<number>('limitTokens', 250000);
+    let changed = force;
+    for (const w of this.watches.values()) {
+      changed = w.update(this.titleMap, overrides, limitTokens, force) || changed;
+    }
+    if (changed) {
+      this.notifier.update([...this.watches.values()].map(w => ({ label: w.project.label, cards: w.cards() })), limitTokens);
+      this.render();
     }
   }
 
-  private async render(projects: Project[]): Promise<void> {
-    this.hasKey = await this.runs.hasKey();
-    const overrides = this.ctx.globalState.get<Record<string, Override>>(OVERRIDES_KEY, {});
-    this.board = buildBoard(this.store?.stats() ?? [], this.titleMap, overrides);
+  private render(): void {
+    if (!this.view?.visible) {
+      return;
+    }
     const config = vscode.workspace.getConfiguration('agentOrganizer');
-    void this.view?.webview.postMessage({
+    const selected = this.selected();
+    void this.view.webview.postMessage({
       type: 'board',
-      board: this.board,
-      projects: projects.map(p => ({ dir: p.dir, label: p.label })),
-      selected: this.store?.dir,
-      projectPath: this.projectPath(),
-      runs: JSON.parse(this.runsJson || '[]'),
-      hasKey: this.hasKey,
-      budgetUsd: config.get<number>('phaseBudgetUsd', 50),
+      board: selected?.board,
+      projects: [...this.watches.values()].map(w => ({ path: w.project.path, label: w.project.label })),
+      selected: selected?.project.path,
+      setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
       warnTokens: config.get<number>('warnTokens', 150000),
       limitTokens: config.get<number>('limitTokens', 250000),
     });
   }
 
-  /** The saved choice, else the open workspace's project, else the most recent one. */
-  private chooseProject(projects: Project[]): Project | undefined {
-    const saved = this.ctx.workspaceState.get<string>(PROJECT_KEY);
-    const slugs = (vscode.workspace.workspaceFolders ?? []).map(f => projectSlug(f.uri.fsPath).toLowerCase());
-    return projects.find(p => p.dir === saved)
-      ?? projects.find(p => slugs.includes(path.basename(p.dir).toLowerCase()))
-      ?? projects[0];
-  }
-
-  /** The selected project's folder; phase runs live in its handoff/ folder. */
-  private projectPath(): string | undefined {
-    return this.project?.path ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  /** The owner's choice, else the first listed project. */
+  private selected(): ProjectWatch | undefined {
+    const saved = this.ctx.workspaceState.get<string>(PROJECT_KEY)?.toLowerCase();
+    return (saved && this.watches.get(saved)) || this.watches.values().next().value;
   }
 
   private async onMessage(m: FromWebview): Promise<void> {
+    const selected = this.selected();
     switch (m.type) {
       case 'ready':
-        this.tick(true);
+        this.render();
         return;
       case 'project':
-        await this.ctx.workspaceState.update(PROJECT_KEY, m.dir);
-        this.tick(true);
+        await this.ctx.workspaceState.update(PROJECT_KEY, m.path);
+        this.render();
         return;
+      case 'openSettings':
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'agentOrganizer.projectFolders');
+        return;
+      case 'setupRelay':
+        await vscode.commands.executeCommand('agentOrganizer.setupRelay', selected?.project.path);
+        this.render();
+        return;
+      case 'copyDirectorPrompt':
+        await this.copyDirectorPrompt(selected);
+        return;
+      case 'openFile':
+        if (selected && m.file) {
+          await vscode.window.showTextDocument(vscode.Uri.file(path.resolve(selected.project.path, m.file)), { preview: true });
+        }
+        return;
+    }
+    const card = selected?.cards().find(c => c.id === m.id);
+    if (!selected || !card) {
+      return;
+    }
+    switch (m.type) {
       case 'copy': {
-        const reply = this.store?.lastReply(m.id);
+        const reply = selected.store.lastReply(card.id);
         if (reply) {
           await vscode.env.clipboard.writeText(reply);
           void vscode.window.setStatusBarMessage('Last reply copied', 3000);
         }
         return;
       }
-      case 'open': {
-        const chatId = this.findCard(m.id)?.vscodeChatId;
-        if (chatId && await this.openVsCodeChat(chatId)) {
-          return;
-        }
-        const reply = this.store?.lastReply(m.id);
-        if (reply) {
-          const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: reply });
-          await vscode.window.showTextDocument(doc, { preview: true });
-        }
+      case 'open':
+        await this.open(card, selected.store.lastReply(card.id));
         return;
-      }
+      case 'copyHandover':
+        await this.copyHandover(card);
+        return;
       case 'edit':
-        await this.edit(m.id);
+        await this.edit(card, selected.store.stats().find(s => s.id === card.id)?.firstPrompt ?? '');
         return;
-      case 'setKey':
-        await this.runs.setKey();
-        return;
-      case 'openFile': {
-        const project = this.projectPath();
-        if (project && m.file) {
-          await vscode.window.showTextDocument(vscode.Uri.file(path.resolve(project, m.file)), { preview: true });
-        }
-        return;
-      }
-      default:
-        await this.onRunMessage(m);
     }
   }
 
-  private async onRunMessage(m: FromWebview): Promise<void> {
-    const project = this.projectPath();
-    if (!project) {
-      void vscode.window.showWarningMessage('Open the project folder first.');
+  /** Copies the prompt that starts a director; it points to the relay files, so a project without them is offered the setup. */
+  private async copyDirectorPrompt(selected: ProjectWatch | undefined): Promise<void> {
+    await vscode.env.clipboard.writeText(fs.readFileSync(this.ctx.asAbsolutePath(path.join('templates', 'director-prompt.md')), 'utf8'));
+    if (selected && !fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md'))) {
+      const answer = await vscode.window.showWarningMessage(
+        `Director prompt copied. ${selected.project.label} is not set up for the phase relay yet, and the prompt points to its files.`,
+        'Set up now',
+      );
+      if (answer) {
+        await vscode.commands.executeCommand('agentOrganizer.setupRelay', selected.project.path);
+        this.render();
+      }
       return;
     }
-    switch (m.type) {
-      case 'startPhase': {
-        if (!m.phase.trim() || !m.brief.trim()) {
-          void vscode.window.showWarningMessage('A phase needs a name and a brief.');
+    void vscode.window.showInformationMessage('Director prompt copied. Paste it into a new chat in the project.');
+  }
+
+  private async copyHandover(card: ChatCard): Promise<void> {
+    const limit = vscode.workspace.getConfiguration('agentOrganizer').get<number>('limitTokens', 250000);
+    await vscode.env.clipboard.writeText(handoverPrompt(card.inRelay, card.contextNow, limit));
+    void vscode.window.showInformationMessage(`Hand-over prompt copied. Paste it into "${card.title}".`);
+  }
+
+  /** Opens the chat in VS Code's chat window, or shows its last reply for chats VS Code doesn't hold. */
+  private async open(card: ChatCard, lastReply?: string): Promise<void> {
+    if (card.vscodeChatId) {
+      try {
+        if (await vscode.env.openExternal(vscode.Uri.parse(`agent-host-session://ahp-session/${card.vscodeChatId}`))) {
           return;
         }
-        const phase = await this.runs.start(project, m.phase, m.brief);
-        if (phase) {
-          await vscode.commands.executeCommand('agentOrganizer.openRun', project, phase);
-        }
-        break;
+      } catch {
+        // Fall back to the last reply.
       }
-      case 'openRun':
-        await vscode.commands.executeCommand('agentOrganizer.openRun', project, m.phase);
-        return;
-      case 'resumeRun':
-        await this.runs.resume(project, m.phase);
-        break;
-      case 'stopRun':
-        this.runs.stop(project, m.phase);
-        break;
-      case 'decide':
-        if (m.decision.to !== undefined && !isAgentRole(m.decision.to)) {
-          return;
-        }
-        this.runs.decide(project, m.phase, m.decision);
-        break;
-      default:
-        return;
     }
-    setTimeout(() => this.tick(true), 300);
+    if (lastReply) {
+      const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: lastReply });
+      await vscode.window.showTextDocument(doc, { preview: true });
+    }
   }
 
   /** Lets the owner correct a chat's role or phase. */
-  private async edit(id: string): Promise<void> {
-    const card = this.findCard(id);
-    if (!card) {
-      return;
-    }
+  private async edit(card: ChatCard, firstPrompt: string): Promise<void> {
     const overrides = { ...this.ctx.globalState.get<Record<string, Override>>(OVERRIDES_KEY, {}) };
-    const current = overrides[id] ?? {};
-    const detected = detect(this.store?.stats().find(s => s.id === id)?.firstPrompt ?? '').role;
+    const current = overrides[card.id] ?? {};
     const role = await vscode.window.showQuickPick(
       [
-        { label: 'automatic', description: `detected: ${detected}`, role: undefined },
+        { label: 'automatic', description: `detected: ${detect(firstPrompt).role}`, role: undefined },
         ...ROLES.map(r => ({ label: r, description: r === current.role ? 'current' : '', role: r as Role | undefined })),
       ],
       { title: `Role for "${card.title}"` },
@@ -250,51 +232,36 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
     if (phase === undefined) {
       return;
     }
-    const next: Override = { role: role.role, phase: phase.trim() || undefined };
+    const next: Override = { role: role.role, phase: phaseName(phase) || undefined };
     if (next.role || next.phase) {
-      overrides[id] = next;
+      overrides[card.id] = next;
     } else {
-      delete overrides[id];
+      delete overrides[card.id];
     }
     await this.ctx.globalState.update(OVERRIDES_KEY, overrides);
     this.tick(true);
   }
+}
 
-  /** Hands VS Code the same link its own chat list uses; false if nothing opened it. */
-  private async openVsCodeChat(chatId: string): Promise<boolean> {
-    try {
-      return await vscode.env.openExternal(vscode.Uri.parse(`agent-host-session://ahp-session/${chatId}`));
-    } catch {
-      return false;
-    }
-  }
-
-  private findCard(id: string): ChatCard | undefined {
-    const all = [...(this.board?.unsorted ?? []), ...(this.board?.phases ?? []).flatMap(p => Object.values(p.columns).flat())];
-    return all.find(c => c.id === id);
-  }
-
-  private html(webview: vscode.Webview, media: vscode.Uri): string {
-    const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
-    const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'board.css'));
-    const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'board.js'));
-    const common = webview.asWebviewUri(vscode.Uri.joinPath(media, 'common.js'));
-    return `<!DOCTYPE html>
+function html(webview: vscode.Webview, media: vscode.Uri): string {
+  const nonce = [...Array(32)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
+  const uri = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(media, name));
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link href="${css}" rel="stylesheet">
+<link href="${uri('board.css')}" rel="stylesheet">
+<link href="${uri('relay.css')}" rel="stylesheet">
 </head>
 <body>
-<div id="runs"></div>
 <div id="app"><p class="muted">Reading chats...</p></div>
-<script nonce="${nonce}" src="${common}"></script>
-<script nonce="${nonce}" src="${js}"></script>
+<script nonce="${nonce}" src="${uri('common.js')}"></script>
+<script nonce="${nonce}" src="${uri('relay.js')}"></script>
+<script nonce="${nonce}" src="${uri('board.js')}"></script>
 </body>
 </html>`;
-  }
 }
 
 export function projectsRoot(): string {

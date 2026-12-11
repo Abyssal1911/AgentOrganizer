@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { detect, phaseOf } from '../src/classify';
+import { detect, parseHeader, phaseOf } from '../src/classify';
 
 test('the owner\'s real openings', () => {
   assert.deepEqual(detect('Step Z1: zombies in flat arrays, spawn points.'), { role: 'developer', step: 'Z1' });
@@ -13,9 +13,26 @@ test('the owner\'s real openings', () => {
 });
 
 test('an explicit tag wins', () => {
-  assert.deepEqual(detect('[Z2 director] You review plans. Step Z1 is done.'), { role: 'director', step: 'Z2' });
-  assert.deepEqual(detect('[Z2 · auditor]\nCheck the phase.'), { role: 'auditor', step: 'Z2' });
+  assert.deepEqual(detect('[Z2 director] You review plans. Step Z1 is done.'), { role: 'director', step: 'Z2', tagged: true });
+  assert.deepEqual(detect('[Z2 · auditor]\nCheck the phase.'), { role: 'auditor', step: 'Z2', tagged: true });
   assert.deepEqual(detect('[Pasted text #1] Step Z1: build it'), { role: 'developer', step: 'Z1' });
+  assert.deepEqual(detect('[Z1] notes'), { role: 'other', step: 'Z1' });
+});
+
+test('any phase name, without a leading "Phase"', () => {
+  assert.deepEqual(detect('[Phase-T0 director]\nYou are the director.'), { role: 'director', step: 'T0', tagged: true });
+  assert.deepEqual(detect('[Relay sandbox developer] Build it.'), { role: 'developer', step: 'Relay sandbox', tagged: true });
+  assert.equal(phaseOf('Phase-T0'), 'T0');
+  assert.equal(phaseOf('Relay sandbox'), 'Relay sandbox');
+});
+
+test('a relay header places the chat as its recipient', () => {
+  const link = 'agent-host-session://ahp-session/1f0c2d3e-0000-4000-8000-000000000000';
+  const text = `[Z2 director → developer] reply-to: ${link}\nStep Z2a: spawn points.`;
+  assert.deepEqual(detect(text), { role: 'developer', step: 'Z2', tagged: true });
+  assert.deepEqual(parseHeader(text), { phase: 'Z2', from: 'director', to: 'developer', replyTo: link });
+  assert.deepEqual(parseHeader('[Phase-T0 developer -> director] Plan: ...'), { phase: 'T0', from: 'developer', to: 'director', replyTo: undefined });
+  assert.equal(parseHeader('Plan: no header'), undefined);
 });
 
 test('steps group into phases', () => {

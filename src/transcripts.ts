@@ -1,6 +1,8 @@
 import { editOf, FileEdit } from './edits';
 import { JsonlTail } from './jsonl';
 import { costOf, Usage, zeroUsage } from './pricing';
+import { RelayLog, RelayMessage } from './relay/messages';
+import { TurnState } from './turns';
 
 /** Lines changed by the chat's own edit tools in files inside its project. */
 export interface Changes {
@@ -32,6 +34,18 @@ export interface ChatStats {
   costUsd: number;
   lastReply: string;
   changes: Changes;
+  /** Messages this chat sent to other chats. */
+  relay: RelayMessage[];
+  /** The chat asked the owner in a relay and has no answer yet. */
+  waitingForOwner: boolean;
+  /** Relay messages that reached the chat while it waited for the owner. */
+  wokenWhileWaiting: number;
+  /** Mid-turn: a model call or a tool is running, or a tool waits for approval. */
+  turnOpen: boolean;
+  /** Waiting in the AskUserQuestion tool. */
+  askingOwner: boolean;
+  /** A tag the chat wrote at the start of a reply, such as "[Z2 director]". */
+  checkIn: string;
 }
 
 interface Call {
@@ -51,13 +65,17 @@ export class ChatLog {
   private replyParts: string[] = [];
   private lastInputAt?: number;
   private fileEdits = new Map<string, FileEdit>();
+  private relay: RelayLog;
+  private turn = new TurnState();
   readonly stats: ChatStats;
 
   constructor(readonly file: string, id: string) {
     this.tail = new JsonlTail(file);
+    this.relay = new RelayLog(id);
     this.stats = {
       id, file, firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
       totals: zeroUsage(), costUsd: 0, lastReply: '', changes: noChanges(),
+      relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '',
     };
   }
 
@@ -105,7 +123,11 @@ export class ChatLog {
         total.removed += edit.removed;
         this.fileEdits.set(key, total);
       }
-    } else if (r.type === 'assistant') {
+      this.relay.user(r.message?.content, promptText(r.message?.content), edit);
+      this.turn.user(r.message?.content, promptText(r.message?.content));
+    } else if (r.type === 'assistant' && r.message?.model !== '<synthetic>') {
+      this.relay.assistant(r.message?.content, at);
+      this.turn.assistant(r.message);
       this.ingestAssistant(r.message, at);
     }
   }
@@ -152,6 +174,8 @@ export class ChatLog {
     this.lastCallId = this.replyCallId = this.lastInputAt = undefined;
     this.replyParts = [];
     this.fileEdits.clear();
+    this.relay = new RelayLog(this.stats.id);
+    this.turn = new TurnState();
     Object.assign(this.stats, { firstPrompt: '', firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
   }
 
@@ -174,6 +198,12 @@ export class ChatLog {
     s.contextPeak = peak;
     const last = this.lastCallId ? this.calls.get(this.lastCallId) : undefined;
     s.contextNow = last ? contextOf(last.usage) : 0;
+    s.relay = this.relay.messages;
+    s.waitingForOwner = this.relay.waitingForOwner;
+    s.wokenWhileWaiting = this.relay.wokenWhileWaiting;
+    s.turnOpen = this.turn.turnOpen;
+    s.askingOwner = this.turn.askingOwner;
+    s.checkIn = this.turn.checkIn;
     s.lastReply = this.replyParts.join('\n\n');
     const byFile = [...this.fileEdits.values()].sort((a, b) => b.added + b.removed - a.added - a.removed);
     s.changes = {
