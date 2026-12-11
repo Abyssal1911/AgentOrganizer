@@ -77,6 +77,15 @@ test('a hand-over keeps the step clock and its Resume; only a new step code rest
   assert.deepEqual(next.clock, { step: 'Z2b', activeMs: hour, capMs: 3 * hour });
 });
 
+test('a step that turns quick, or back, keeps its clock: "Z2c" and "Z2c-quick" are one step', () => {
+  const stats = [chat('dev', '[Z2 director → developer Z2c] reply-to: x', [{ from: t0, to: t0 + 3 * hour + 1 }], {
+    stepStarts: [{ step: 'Z2c', at: t0 }, { step: 'Z2c-quick', at: t0 + hour }, { step: 'Z2c', at: t0 + 2 * hour }],
+  })];
+  const limits = relayLimits(buildBoard(stats, new Map(), {}).phases[0], { stepHours: 3, stepsPerRun: 3 }, undefined, t0 + 3 * hour + 1);
+  assert.deepEqual(limits.clock, { step: 'Z2c', activeMs: 3 * hour + 1, capMs: 3 * hour });
+  assert.match(limits.stop ?? '', /^Step Z2c has run 3h 0m/);
+});
+
 test('the cost cap stops the relay; Resume lets the current step finish, and the next step stops again', () => {
   const stats = [
     chat('dir', '[Z2 director]', [{ from: t0, to: t0 + hour }], { costUsd: 30 }),

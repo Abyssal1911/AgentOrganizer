@@ -54,6 +54,11 @@ when the step needs them, each with the risk it guards:
   noise in an earlier phase). The measure is insertions, as `git diff --stat`
   gives them, with new files counted; not net lines.
 
+A quick step (phase rule 1) carries the code `<step>-quick`: start one with
+"Step <code>-quick:", or approve a developer's proposal with that code in
+your reply's header. Give the plain code back if it becomes a normal step;
+the step keeps its time cap. Your clean check still runs.
+
 ## Review rounds and caps
 Approve a plan or report, or ask for specific changes. A message that closes
 a step and asks nothing back ends with the line `(no reply needed)`; any

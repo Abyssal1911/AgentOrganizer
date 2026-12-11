@@ -39,7 +39,8 @@ phase's hooks do not apply to it.
   organizer places chats on its board, shows each card's step and mirrors
   every message into `handoff/<phase>/` from this line, so keep it exact. A
   later message whose header carries a new code, or a prompt starting
-  "Step <code>:", moves that chat's card to the new step.
+  "Step <code>:", moves that chat's card to the new step. A quick step's
+  code ends in "-quick" (`Z2c-quick`, phase rule 1); it is the same step.
 - **Send** with `send_message`: `session` is the other chat's link,
   `delivery: "queue"`. Never `steer`; steering is the owner's.
 - **Then end your turn.** The reply arrives as your next message. Do not poll

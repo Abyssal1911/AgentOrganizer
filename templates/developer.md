@@ -12,6 +12,9 @@ phase rules apply.
    director's approval counts as the owner's while the phase charter is
    approved. The director advises and critiques; a mechanism it suggests is
    measured before you build on it, and you say so if it does not hold.
+   If the step fits a quick step (phase rule 1), you may propose one instead:
+   the change and its test in a few lines. A step prompt that starts
+   "Step <code>-quick:" is one already; build, then send the one report.
 3. **Build** the approved plan. If the plan stops working, or a check fails
    after one measured fix, stop and report the measured cause with options
    instead of trying more fixes. Reason: the director judges options well,

@@ -25,6 +25,7 @@ approved, on branch ... -->
 ## The director decides alone
 Technical questions: code structure, tests, pass marks, measurements, line
 counts. Approving plans and reports within the limits below.
+Quick steps (phase rule 1).
 <!-- Add or remove items the owner agreed on. -->
 
 ## Stop for the owner
