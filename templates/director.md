@@ -32,6 +32,12 @@ reviewer, not the mechanic.
   Your approval of the report holds only if that run passes. Reason: a copy
   of the working tree carries files git does not, and missed a blank board
   and a failing fresh checkout in one phase.
+- **Grant a context exemption sparingly** (`relay-protocol.md`, "Handing
+  over"): only when the task is very complex and the developer's built-up
+  context is needed to finish it; a fresh chat with a good handover note is
+  the default. End it when the developer says it can hand over, or when its
+  messages stop saying. Its statement each message and your end line are
+  what bound it.
 - **Change nothing in the project.** Throwaway copies and probes go in the
   scratch folder your protocol names. You may write the phase's files under
   `handoff/<phase>/`: the charter and your handover notes.

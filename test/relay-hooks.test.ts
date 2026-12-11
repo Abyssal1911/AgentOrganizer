@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { detect, phaseOf } from '../src/classify';
 import { handoverPrompt, postToolUse, preToolUse, relayChat, stop } from '../src/relay/hooks';
+import { writeExempt } from '../src/relay/exempt';
 import { stopFile, writeStop } from '../src/relay/phase';
 import { readCharter } from '../src/relay/view';
 
@@ -76,14 +77,74 @@ test('a relay chat past the limit is told once to hand over', () => {
     const owner = transcript(dir, 'owner', 'Install godot', 260000);
     const input = (file: string, session: string) => ({ session_id: session, transcript_path: file });
 
-    assert.equal(stop(input(big, 'big'), 250000, state), handoverPrompt(true, 260000, 250000));
+    assert.equal(stop(input(big, 'big'), 250000, project, state), handoverPrompt(true, 260000, 250000));
     assert.match(handoverPrompt(true, 260000, 250000), /260k tokens, past the 250k limit\. Hand over now/);
-    assert.equal(stop(input(big, 'big'), 250000, state), undefined);
-    assert.equal(stop({ ...input(big, 'big2'), stop_hook_active: true }, 250000, state), undefined);
-    assert.equal(stop(input(small, 'small'), 250000, state), undefined);
-    assert.equal(stop(input(owner, 'owner'), 250000, state), undefined);
+    assert.equal(stop(input(big, 'big'), 250000, project, state), undefined);
+    assert.equal(stop({ ...input(big, 'big2'), stop_hook_active: true }, 250000, project, state), undefined);
+    assert.equal(stop(input(small, 'small'), 250000, project, state), undefined);
+    assert.equal(stop(input(owner, 'owner'), 250000, project, state), undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an exempt chat is not told to hand over, and is reminded of its statement only after a message to the director without one', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const proj = path.join(dir, path.basename(dir));
+  try {
+    const state = path.join(dir, 'state');
+    const at = (s: number) => ({ timestamp: new Date(Date.UTC(2026, 11, 11, 12, 0, s)).toISOString() });
+    const tool = { type: 'tool_use', id: 't1', name: 'mcp__host__send_message', input: { session: 'x', message: '' } };
+    let file = '';
+    const turn = (message?: string) => write(dir, 'dev', [
+      { ...at(0), ...user('[Z2 director → developer Z2a] reply-to: x\nStep Z2a') }, { ...at(1), ...reply('Plan sent.') },
+      { ...at(10), ...user('[Z2 director → developer Z2a] reply-to: x\nGo on.') },
+      ...(message ? [
+        { ...at(12), type: 'assistant', message: { id: 'm2', stop_reason: 'tool_use', content: [{ ...tool, input: { ...tool.input, message } }] } },
+        { ...at(13), ...user([{ type: 'tool_result', tool_use_id: 't1', content: '{}' }]) },
+      ] : []),
+      { ...at(20), ...reply('Done.', 300000) },
+    ]);
+    const call = () => stop({ session_id: 'dev', transcript_path: file }, 250000, proj, state);
+    file = turn();
+    // Not exempt: told once, as before.
+    assert.match(call() ?? '', /Hand over now/);
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 dev', step: 3 } });
+    assert.equal(call(), undefined);
+    file = turn('[Z2 developer Z2a → director] reply-to: y\nReport.');
+    assert.match(call() ?? '', /300k tokens.*Context exemption: still needed.*Context exemption: can hand over/s);
+    file = turn('[Z2 developer Z2a → director] reply-to: y\nReport.\nContext exemption: still needed');
+    assert.equal(call(), undefined);
+    // Ended: told to hand over again.
+    writeExempt(proj, 'Z2', {});
+    assert.match(call() ?? '', /Hand over now/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'agent-organizer', path.basename(dir)), { recursive: true, force: true });
+  }
+});
+
+test('the director, and the exempt chat itself, are told its size once per new 100k step', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const proj = path.join(dir, path.basename(dir));
+  try {
+    const state = path.join(dir, 'state');
+    const director = transcript(dir, 'dir', '[Z2 director]\nYou are the director.');
+    const developer = transcript(dir, 'dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a');
+    const other = transcript(dir, 'other', '[Z2 director → developer Z2b] reply-to: x\nStep Z2b');
+    const post = (file: string, session: string) => postToolUse({ session_id: session, transcript_path: file, tool_name: 'Read' }, proj, state);
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 developer: Z2a', step: 6 } });
+    assert.match(post(director, 'dir') ?? '', /Z2 developer: Z2a holds a context exemption and is past 600k tokens/);
+    assert.equal(post(director, 'dir'), undefined);
+    assert.match(post(developer, 'dev') ?? '', /This chat holds a context exemption and is past 600k tokens/);
+    assert.equal(post(developer, 'dev'), undefined);
+    assert.equal(post(other, 'other'), undefined);
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 developer: Z2a', step: 7 } });
+    assert.match(post(director, 'dir') ?? '', /past 700k/);
+    assert.match(post(developer, 'dev') ?? '', /past 700k/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'agent-organizer', path.basename(dir)), { recursive: true, force: true });
   }
 });
 

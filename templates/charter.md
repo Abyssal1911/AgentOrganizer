@@ -36,6 +36,8 @@ scope and plan documents whose change is a stop; phase-specific stops. -->
 - Review rounds per plan or report: 3
 - Cost cap: <none | $...>
 - Time cap per step: 3 hours
+- Context per chat: the hand-over limit; the director may grant a developer
+  a context exemption (`relay-protocol.md`, "Handing over").
 <!-- The organizer reads "Steps per run", the cost cap and the time cap from
 this file; they win over its settings, which only give the defaults written
 here at setup. The time cap counts active time (a wait for the owner does

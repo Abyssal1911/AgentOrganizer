@@ -201,6 +201,9 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     waiting.title = 'This chat asked you a question. Open it and answer there.';
     meta.append(waiting);
   }
+  if (c.exempt) {
+    meta.append(exemptChip(c.exempt));
+  }
   if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
     const alert = el('span', 'chip alert', 'edited the project');
     alert.title = `A ${c.role} should change nothing in the project.`;
@@ -248,6 +251,14 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   }
   box.append(actions);
   return box;
+}
+
+/** A developer the director let work past the size limit, with what it last told the director. */
+function exemptChip(/** @type {{since: number, statement?: string | null}} */ exempt) {
+  const chip = el('span', exempt.statement === null || exempt.statement === 'can hand over' ? 'chip alert' : 'chip', 'exempt');
+  const said = exempt.statement === undefined ? 'no message to the director since' : exempt.statement === null ? 'its last message to the director does not say' : exempt.statement;
+  chip.title = `The director let this chat work past the size limit, at ${new Date(exempt.since).toLocaleTimeString()}. Still needed? ${said}.`;
+  return chip;
 }
 
 /** Counts down the 5-minute prompt cache from the chat's last model call, then shows it cold. */

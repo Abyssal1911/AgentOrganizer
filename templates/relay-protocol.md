@@ -99,3 +99,16 @@ When your chat grows past the size limit, a hook tells you to hand over:
    <role>; read the charter and <handover file> first".
 3. Tell every chat you talk to the new link, with the usual header.
 4. End your turn and send nothing more.
+
+**A context exemption.** A developer whose task is very complex, and needs
+the context it has built up, may ask the director to work past the limit.
+The director grants it with the line `Context exemption: granted`, alone on
+a line of its own message; only that counts. The hook then does not tell you
+to hand over; it tells you and the director your size at each new 100k.
+Put one line, alone, in each message to the director:
+`Context exemption: still needed` or `Context exemption: can hand over`; a
+hook reminds you when a message has neither. The director ends it with
+`Context exemption: ended`; past the limit, you then hand over as above.
+Hand over before the model's context window fills: Claude Code then
+summarises the chat on its own (measured near 967k tokens on 1M-token
+models, down to about 20k), and the context the exemption kept is lost.

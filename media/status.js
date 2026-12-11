@@ -7,7 +7,7 @@ const STALL_MS = 10 * 60 * 1000;
 const STATUSES = [
   { key: 'waiting', label: 'Waiting for you', hint: 'The chat asked you something. Open it and answer there.' },
   { key: 'noreply', label: 'No reply', hint: 'A chat sent this one a relay message, and it ended its turn without answering. Open it and check.' },
-  { key: 'handover', label: 'Needs hand-over', hint: 'Past the size limit. Copy the hand-over prompt and paste it into the chat.' },
+  { key: 'handover', label: 'Needs hand-over', hint: 'Past the size limit, and not exempted by the director (or says it can hand over). Copy the hand-over prompt and paste it into the chat.' },
   { key: 'working', label: 'Working', hint: 'Mid-turn: thinking, or running a tool.' },
   { key: 'stalled', label: 'Stalled?', hint: 'Mid-turn, but nothing new for 10 minutes: a long command, or a tool waiting for your approval in the chat.' },
   { key: 'idle', label: 'Idle', hint: 'Turn finished; nothing pending.' },
@@ -21,7 +21,7 @@ function statusOf(/** @type {any} */ c, /** @type {number} */ now, /** @type {nu
   if (c.awaitingReply && now - c.awaitingReply.since > noReplyMs) {
     return 'noreply';
   }
-  if (c.contextNow >= limitTokens) {
+  if (c.contextNow >= limitTokens && (!c.exempt || c.exempt.statement === 'can hand over')) {
     return 'handover';
   }
   if (c.turnOpen) {

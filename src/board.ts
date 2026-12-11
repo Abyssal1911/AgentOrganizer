@@ -1,6 +1,7 @@
 import { detect, phaseOf, Role } from './classify';
 import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
+import type { Exemption } from './relay/exempt';
 import type { RelayView } from './relay/view';
 import { Changes, ChatStats } from './transcripts';
 
@@ -29,6 +30,8 @@ export interface ChatCard {
   wokenWhileWaiting: number;
   /** A relay message to this chat is unanswered, and the chat ended its turn: since when, and from whom. */
   awaitingReply?: { since: number; from: string };
+  /** The director let this developer work past the hand-over limit. */
+  exempt?: Exemption;
   /** Mid-turn: working, or a tool waits for approval. */
   turnOpen: boolean;
   /** The chat's turns: the step clock counts the time some chat of the phase is busy. */

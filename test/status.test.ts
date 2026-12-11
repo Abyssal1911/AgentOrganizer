@@ -20,6 +20,9 @@ test('the strip puts each chat in one group, most urgent first', () => {
   assert.equal(statusOf(card('b', { contextNow: LIMIT, turnOpen: true }), now, LIMIT), 'handover');
   assert.equal(statusOf(card('c', { contextNow: LIMIT - 1, turnOpen: true }), now, LIMIT), 'working');
   assert.equal(statusOf(card('d'), now, LIMIT), 'idle');
+  // An exempt chat needs no hand-over until it says it can hand over.
+  assert.equal(statusOf(card('e', { contextNow: LIMIT, exempt: { since: 0, statement: 'still needed' } }), now, LIMIT), 'idle');
+  assert.equal(statusOf(card('f', { contextNow: LIMIT, exempt: { since: 0, statement: 'can hand over' } }), now, LIMIT), 'handover');
 });
 
 test('a turn is stalled only after 10 minutes with no new line', () => {

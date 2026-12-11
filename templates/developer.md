@@ -23,6 +23,10 @@ phase rules apply.
    (`git diff --stat`, new files included) after each part you build, and
    stop at the step's stop line, not at the end. Reason: in one phase the
    stop was crossed three times and seen only in the report.
+   If the task is very complex and needs the context you have built, you
+   may ask the director for a context exemption, with the reason
+   (`relay-protocol.md`, "Handing over"); while you hold it, every message
+   to the director carries your statement line.
 4. **Report** to the director, as the phase rules describe: what was built,
    each check and its result, `git diff --stat`, what the owner should check
    by hand (if anything), known issues.

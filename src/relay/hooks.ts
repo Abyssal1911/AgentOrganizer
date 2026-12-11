@@ -8,6 +8,7 @@ import { isInside } from '../paths';
 import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
 import { changedFiles, snapshot, Snapshot } from './changes';
+import { readExempt, SIZE_STEP, turnStatement } from './exempt';
 import { guard, GuardContext, isProtected, SHELL_TOOLS } from './guard';
 import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
 
@@ -17,8 +18,9 @@ import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
  *   pre          PreToolUse: the phase's hard rules (guard.ts) for relay chats,
  *                and a snapshot before each shell call (changes.ts).
  *   post         PostToolUse: tells the chat what its shell call changed that
- *                its role may not change.
- *   stop <limit> Stop: a relay chat past the size limit is told, once, to hand over.
+ *                its role may not change, and an exempt chat's size to it and the director.
+ *   stop <limit> Stop: a relay chat past the size limit is told, once, to hand over;
+ *                a chat the director exempted is reminded of its statement instead.
  * A relay chat carries a relay tag in its first message, or checked in with
  * one at the start of a reply; the owner's other chats are left alone.
  */
@@ -146,6 +148,7 @@ export function postToolUse(input: HookInput, project: string, stateDir = STATE_
   }
   const parts = [
     stopNotice(chat, input, project, stateDir),
+    sizeNotice(chat, input, project, stateDir),
     SHELL_TOOLS.has(input.tool_name ?? '') ? shellReport(chat, input, project, stateDir) : undefined,
   ].filter(Boolean);
   return parts.length ? parts.join('\n\n') : undefined;
@@ -168,6 +171,21 @@ function stopNotice(chat: RelayChat, input: HookInput, project: string, stateDir
     ? 'Stop for the owner as .claude/agent-organizer/relay-protocol.md says; the owner resumes the relay from the Agent Organizer board.'
     : 'Stop work now, report where you are to the director, and end your turn.';
   return `Agent Organizer: ${stopped.reason} The relay is stopped for the owner. ${what}`;
+}
+
+/** An exempt chat's size, told to the director and to the chat itself once per new size step. */
+function sizeNotice(chat: RelayChat, input: HookInput, project: string, stateDir: string): string | undefined {
+  const lines: string[] = [];
+  for (const [id, e] of Object.entries(readExempt(project, chat.phase))) {
+    const marker = path.join(stateDir, `told-size-${`${input.session_id}-${id}`.replace(/[^\w-]/g, '_')}-${e.step}`);
+    if (e.step > 0 && (chat.role === 'director' || id === input.session_id) && !fs.existsSync(marker)) {
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(marker, '');
+      lines.push(`Agent Organizer: ${id === input.session_id ? 'This chat' : e.title} holds a context exemption and is past ${e.step * SIZE_STEP / 1000}k tokens `
+        + '(Claude Code summarises a chat on its own when its context window fills: measured near 967k on 1M-token models).');
+    }
+  }
+  return lines.length ? lines.join('\n') : undefined;
 }
 
 /**
@@ -216,15 +234,29 @@ function saveSnapshot(stateDir: string, file: string, snap: Snapshot): void {
   }
 }
 
-/** The instruction to hand over, for a relay chat past the limit that was not told yet. */
-export function stop(input: HookInput, limitTokens: number, stateDir = STATE_DIR): string | undefined {
-  if (input.stop_hook_active || !relayChat(input.transcript_path, stateDir)) {
+/**
+ * The instruction to hand over, for a relay chat past the limit that was not
+ * told yet. A chat the director exempted is not told; a turn of it that
+ * messaged the director without its statement is reminded of it.
+ */
+export function stop(input: HookInput, limitTokens: number, project: string, stateDir = STATE_DIR): string | undefined {
+  const chat = input.stop_hook_active ? undefined : relayChat(input.transcript_path, stateDir);
+  if (!chat) {
     return undefined;
   }
   const log = new ChatLog(input.transcript_path, input.session_id);
   log.update();
   const size = log.stats.contextNow;
   const marker = path.join(stateDir, `told-${input.session_id.replace(/[^\w-]/g, '_')}`);
+  if (readExempt(project, chat.phase)[input.session_id]) {
+    // Told again once the director ends the exemption.
+    fs.rmSync(marker, { force: true });
+    return turnStatement(log.stats.relay, log.stats.busy.at(-1)?.from ?? 0) === null
+      ? `This chat is at ${Math.round(size / 1000)}k tokens and holds a context exemption from the director. Your last message to the director `
+        + 'did not say whether you still need it. Send the director one line, alone on its line: "Context exemption: still needed" or '
+        + '"Context exemption: can hand over", as .claude/agent-organizer/relay-protocol.md describes; then end your turn.'
+      : undefined;
+  }
   if (size <= limitTokens || fs.existsSync(marker)) {
     return undefined;
   }
@@ -263,7 +295,7 @@ function main(): void {
         process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }
     } else if (mode === 'stop') {
-      const reason = stop(input, Number(limit) || 250000);
+      const reason = stop(input, Number(limit) || 250000, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
       if (reason) {
         process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }

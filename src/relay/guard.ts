@@ -7,6 +7,8 @@ export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /** Project paths no role writes: the organizer's hooks and texts, and git's own files. */
 const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.git(\/|$)/];
+/** The organizer's state in the scratch folder, which the hooks read: the relay stop, the context exemptions. */
+const STATE_FILE = /^relay-[\w-]*\.json$/i;
 
 /** Words that run the command after them: VAR=x, env, sudo, xargs, and shell keywords. */
 const PREFIXES = new Set(['env', 'command', 'builtin', 'exec', 'nohup', 'sudo', 'xargs', 'time', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!']);
@@ -70,6 +72,9 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
       return ctx.role === 'developer' || isInside(file, ctx.handoff)
         ? undefined
         : `Blocked by the Agent Organizer: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
+    }
+    if (STATE_FILE.test(path.relative(ctx.scratch, file))) {
+      return `Blocked by the Agent Organizer: no role writes ${path.basename(file)}, the organizer's state.`;
     }
     if (!isInside(file, ctx.scratch) && !isInside(file, ctx.memory)) {
       return `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
