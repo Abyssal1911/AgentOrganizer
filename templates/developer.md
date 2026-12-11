@@ -6,8 +6,9 @@ phase rules apply.
 
 1. **Read first**, what the step prompt names, then the code you will touch.
 2. **Plan, and send the plan to the director.** You propose the solution:
-   what changes where, the checks that will prove it, a line estimate, and
-   numbered questions if anything is unclear. Wait for approval; the
+   what changes where, the checks that will prove it, a line estimate per
+   file and for the step, and numbered questions if anything is unclear.
+   Wait for approval; the
    director's approval counts as the owner's while the phase charter is
    approved. The director advises and critiques; a mechanism it suggests is
    measured before you build on it, and you say so if it does not hold.
@@ -16,11 +17,13 @@ phase rules apply.
    instead of trying more fixes. Reason: the director judges options well,
    guesses badly; and an hour of blind fixes is the most expensive outcome.
    Experiments go in throwaway code in the scratch folder, never in the
-   project before approval.
+   project before approval. When the step passes the charter's time cap
+   (not counting waits for the owner), stop and report where you are.
 4. **Report** to the director, as the phase rules describe: what was built,
    each check and its result, `git diff --stat`, what the owner should check
    by hand (if anything), known issues.
-5. **Fix** what the director asks, and report again.
+5. **Fix** what the director asks, and report again. Commit as the charter
+   says, only after the director approves the report.
 
 **Save tokens.** Filter test output to the failures and counts. Read only
 what you change. Edit; do not rewrite whole files. Read a long document once
@@ -28,5 +31,6 @@ and note what you need. Reason: in one phase most of a chat's tokens went to
 unfiltered test output and whole-file reads.
 
 When the director's message is unclear, ask before building. When it asks
-for something on the stop list (a change the owner would see or use, for
-example), say so in your reply; the director takes it to the owner.
+for a choice about what the owner sees or uses that the charter and step
+prompt did not make, say so in your reply; the director takes it to the
+owner.

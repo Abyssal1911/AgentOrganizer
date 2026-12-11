@@ -9,7 +9,8 @@ After planning, the relay runs on its own through up to the charter's steps
 per run (default 3), one fresh developer chat per step; then the director
 stops for the owner. Owner checks wait until then unless the charter marks
 one "stop here". Throwaway copies and probes go in the scratch folder,
-`%TEMP%/agent-organizer/<project folder>/<phase>/`.
+`agent-organizer/<project folder>/<phase>/` in the system's temp folder
+(Node's `os.tmpdir()`; a blocked write names the full path).
 
 ## Your place in the organizer
 Every chat enters the Agent Organizer, under its phase, by a tag: the
@@ -31,7 +32,7 @@ phase's hooks do not apply to it.
   the other chat; if a reply never comes, the organizer shows it to the owner.
 
 ## Who talks to whom
-- The **director** creates every other chat and talks to all of them.
+- The **director** creates the step and audit chats and talks to all of them.
 - The **developer** replies to its director only (the reply-to link).
 - The **auditor** saves its report for the owner, then sends the director one
   line: "Audit <n> done; the report is for the owner: handoff/<phase>/audit-<n>.md".
@@ -39,7 +40,8 @@ phase's hooks do not apply to it.
 ## Creating a chat
 The director creates every chat; any chat creates its own successor when it
 hands over. `create_session` with:
-- `title`: `<phase> developer: <step>` (or `<phase> auditor <n>`),
+- `title`: `<phase> developer: <step>` (or `<phase> auditor <n>`; a
+  successor takes its chat's title plus " (2)", " (3)" and so on),
 - `relationship: "independent"`,
 - `workspace`: the project folder (your working directory),
 - `worktree: false`,
@@ -57,8 +59,8 @@ Ask in plain text, in your chat: first the header
 `[<phase> director → owner]`, then numbered questions with lettered options
 and a fill-in ("c) other: ___"). Then end your turn and send nothing else.
 Reason: the owner answers in their own words, and the header lets the
-organizer show the owner that you are waiting. It counts only as the first
-line of your reply; quoted anywhere else, it is ignored.
+organizer show the owner that you are waiting. It counts only on a first
+line; quoted inside other text, it is ignored.
 
 While you wait, another chat's message can still start your next turn: a
 queued message starts any chat that has ended its turn (checked 2026-12-11).

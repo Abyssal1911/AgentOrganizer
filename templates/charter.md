@@ -12,14 +12,15 @@ Base commit: <commit the phase starts from; the auditor reads from here>
 ## Steps
 <!-- One line per step; each step is one developer chat. Add extras only where
 the step needs them, each naming the risk it guards. Test first is always on. -->
-1. <step code>: <goal>. Extras: <none | probe: ... | time marks: ... | line estimate: ...>
+1. <step code>: <goal>. Extras: <none | probe: ... | time marks: ... | line estimate: ...>. Stop here: <none | owner check>
 
 Steps per run: 3
 <!-- The relay runs this many steps, then stops for the owner. Owner checks
-wait until the run ends unless marked "stop here" in the step's line. -->
+wait until the run ends unless a step's line marks one "stop here". -->
 
 ## Who commits
-<!-- For example: the developer, one commit per approved step, on branch ... -->
+<!-- For example: the developer, one commit per step after its report is
+approved, on branch ... -->
 
 ## The director decides alone
 Technical questions: code structure, tests, pass marks, measurements, line

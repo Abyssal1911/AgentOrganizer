@@ -101,6 +101,8 @@ test('the owner header counts only on a reply\'s first line', () => {
   assert.equal(asksOwner('[Z2 director → owner]\n1. How fast should zombies walk?'), true);
   assert.equal(asksOwner('The protocol says: first the header `[<phase> director → owner]`, then questions.'), false);
   assert.equal(asksOwner('Done.\n[Z2 director → owner]'), false);
+  assert.equal(asksOwner('[Z2 director]\nChecked in.'), false);
+  assert.equal(asksOwner(`[Z2 director → developer] reply-to: ${link(DIR_CHAT)}\nApproved.`), false);
 });
 
 test('a relay phase: both ends on the board, charter, steps and alerts', () => {

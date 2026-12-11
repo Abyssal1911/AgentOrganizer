@@ -23,6 +23,7 @@ Report, plainly and briefly:
 - **What the owner should do next**: checks by hand, decisions, fixes, in
   order.
 
-Change nothing in the project. Save the report as
+Change nothing in the project; probes go in the scratch folder your
+protocol names. Save the report as
 `handoff/<phase>/audit-<n>.md`, send the director the one line your protocol
 gives, and end your turn.

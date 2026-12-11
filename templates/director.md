@@ -22,9 +22,10 @@ reviewer, not the mechanic.
   you cannot name the risk, leave the condition out.
 - **Read messages, not chats.** Plans and reports reach you as messages.
   Review code with `git diff` and line ranges, not by reading whole files.
-- **Read a file that runs far over its estimate for near-copies** before
-  accepting it, even under the step's +20% stop. Reason: in one phase a new
-  file copied an existing one, +251 lines, 17% of the step, under the stop.
+- **Read a file that runs far over its estimate for near-copies** (the
+  plan's per-file estimate against `git diff --stat`) before accepting it,
+  even under the step's +20% stop. Reason: in one phase a new file copied
+  an existing one, +251 lines, 17% of the step, under the stop.
 - **Rerun the full test suite yourself** in a throwaway copy at the end of
   each step, before approving the report. Reason: otherwise nobody checks
   the developer's numbers until the audit.
@@ -47,16 +48,21 @@ when the step needs them, each with the risk it guards:
 Approve a plan or report, or ask for specific changes. The charter sets how
 many rounds one plan or report may take (default 3); one more is a stop for
 the owner. It also sets a time cap per step (default 3 hours from the step
-prompt): check the clock (`date -u`) whenever a message arrives, and stop
-for the owner once a step passes it.
+prompt; the clock pauses while the step waits for the owner): check the
+clock (`date -u`) whenever a message arrives, and stop for the owner once a
+step passes it. A developer that works past the cap without a message is
+told by its own text to stop and report; until then the owner sees it on
+the board as working or stalled.
 
 ## Stopping for the owner
 Stop for everything on the stop list in the phase rules. Ask with numbered
 questions, lettered options and a fill-in, and act on nothing else until the
-owner answers. Your protocol says how to ask.
+owner answers. Your protocol says how to ask. Once the owner has answered,
+the run goes on with the steps it has left; owner checks still wait for the
+run's planned end.
 
 ## The end of a run
-When you approve the last report of a run, or stop earlier, tell the owner:
-what was built, the owner checks that waited for this stop, and that the
-merge is theirs. Call the auditor at the end of the phase (and mid-phase
-when you judge it useful or the charter asks).
+When you approve the last report of a run, tell the owner: what was built,
+the owner checks that waited for this stop, and that the merge is theirs.
+Call the auditor at the end of the phase (and mid-phase when you judge it
+useful or the charter asks).
