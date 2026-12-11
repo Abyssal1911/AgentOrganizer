@@ -1,0 +1,144 @@
+import { detect, phaseOf, Role } from './classify';
+import { Usage } from './pricing';
+import { VsCodeChat } from './titles';
+import { ChatStats } from './transcripts';
+
+export interface Override {
+  role?: Role;
+  phase?: string;
+}
+
+export interface ChatCard {
+  id: string;
+  title: string;
+  role: Role;
+  step?: string;
+  phase?: string;
+  /** The phase came from time overlap with a developer chat, not from the chat itself. */
+  phaseGuessed: boolean;
+  overridden: boolean;
+  archived: boolean;
+  /** Set when the chat lives in VS Code's chat window. */
+  vscodeChatId?: string;
+  model?: string;
+  firstAt?: number;
+  lastAt?: number;
+  calls: number;
+  contextNow: number;
+  contextPeak: number;
+  totals: Usage;
+  costUsd: number;
+}
+
+export type Column = 'director' | 'developer' | 'auditor';
+export const COLUMNS: Column[] = ['director', 'developer', 'auditor'];
+
+export interface PhaseGroup {
+  name: string;
+  steps: string[];
+  lastAt: number;
+  costUsd: number;
+  columns: Record<Column, ChatCard[]>;
+}
+
+export interface Board {
+  phases: PhaseGroup[];
+  /** Chats with no role or no phase. */
+  unsorted: ChatCard[];
+  costUsd: number;
+}
+
+export function buildBoard(
+  chats: ChatStats[],
+  titles: Map<string, VsCodeChat>,
+  overrides: Record<string, Override>,
+): Board {
+  const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id]));
+  guessPhases(cards);
+
+  const phases = new Map<string, PhaseGroup>();
+  const unsorted: ChatCard[] = [];
+  for (const card of cards) {
+    if (card.role === 'other' || !card.phase) {
+      unsorted.push(card);
+      continue;
+    }
+    let group = phases.get(card.phase);
+    if (!group) {
+      group = { name: card.phase, steps: [], lastAt: 0, costUsd: 0, columns: { director: [], developer: [], auditor: [] } };
+      phases.set(card.phase, group);
+    }
+    group.columns[card.role].push(card);
+    group.lastAt = Math.max(group.lastAt, card.lastAt ?? 0);
+    group.costUsd += card.costUsd;
+    if (card.step && !group.steps.includes(card.step)) {
+      group.steps.push(card.step);
+    }
+  }
+  for (const group of phases.values()) {
+    group.steps.sort();
+    for (const column of COLUMNS) {
+      group.columns[column].sort(byStart);
+    }
+  }
+  return {
+    phases: [...phases.values()].sort((a, b) => b.lastAt - a.lastAt),
+    unsorted: unsorted.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0)),
+    costUsd: cards.reduce((sum, c) => sum + c.costUsd, 0),
+  };
+}
+
+function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined): ChatCard {
+  const found = detect(s.firstPrompt);
+  const role = o?.role ?? found.role;
+  return {
+    id: s.id,
+    title: vs?.title ?? firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
+    role,
+    step: found.step,
+    phase: o?.phase || (found.step ? phaseOf(found.step) : undefined),
+    phaseGuessed: false,
+    overridden: !!(o?.role || o?.phase),
+    archived: vs?.archived ?? false,
+    vscodeChatId: vs?.chatId,
+    model: s.model,
+    firstAt: s.firstAt,
+    lastAt: s.lastAt,
+    calls: s.calls,
+    contextNow: s.contextNow,
+    contextPeak: s.contextPeak,
+    totals: s.totals,
+    costUsd: s.costUsd,
+  };
+}
+
+/**
+ * Directors and auditors rarely name a step: they take the phase of the
+ * developer chat they overlap most in time.
+ */
+function guessPhases(cards: ChatCard[]): void {
+  const developers = cards.filter(c => c.role === 'developer' && c.phase);
+  for (const card of cards) {
+    if (card.phase || (card.role !== 'director' && card.role !== 'auditor')) {
+      continue;
+    }
+    let best = 0;
+    for (const dev of developers) {
+      const overlap = Math.min(card.lastAt ?? 0, dev.lastAt ?? 0) - Math.max(card.firstAt ?? 0, dev.firstAt ?? 0);
+      if (overlap > best) {
+        best = overlap;
+        card.phase = dev.phase;
+        card.phaseGuessed = true;
+      }
+    }
+  }
+}
+
+function firstLine(text: string): string | undefined {
+  const line = text.split('\n').find(l => l.trim())?.trim();
+  return line && line.length > 60 ? line.slice(0, 57) + '...' : line;
+}
+
+function byStart(a: ChatCard, b: ChatCard): number {
+  return (a.firstAt ?? 0) - (b.firstAt ?? 0);
+}

@@ -1,0 +1,319 @@
+body {
+  padding: 0 8px 16px;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+.muted {
+  color: var(--vscode-descriptionForeground);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.header select {
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: 1px solid var(--vscode-dropdown-border);
+  padding: 2px 4px;
+}
+
+.legend {
+  width: 100%;
+  font-size: 0.9em;
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.phase {
+  margin-top: 12px;
+  border: 1px solid var(--vscode-panel-border);
+  border-left: 3px solid var(--vscode-focusBorder);
+  border-radius: 4px;
+  padding: 6px 8px 8px;
+}
+
+.phase-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.phase-head h2 {
+  margin: 0;
+  font-size: 1.1em;
+}
+
+.right {
+  margin-left: auto;
+}
+
+/* Director, developer and auditor side by side: the visual link between them. */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.column h3 {
+  margin: 0 0 4px;
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.empty {
+  margin: 0;
+  font-style: italic;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.card {
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  padding: 6px;
+  margin-bottom: 6px;
+  background: var(--vscode-editorWidget-background);
+}
+
+.card.archived {
+  opacity: 0.6;
+}
+
+.title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 3px 0;
+  font-size: 0.9em;
+}
+
+.chip {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  font-size: 0.9em;
+}
+
+.chip.cold {
+  background: var(--vscode-charts-blue);
+  color: var(--vscode-editor-background);
+}
+
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--vscode-progressBar-background, #888);
+  background: color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
+  overflow: hidden;
+}
+
+.fill {
+  height: 100%;
+}
+
+.ok .fill, .dot.ok {
+  background: var(--vscode-charts-green);
+}
+
+.warn .fill, .dot.warn {
+  background: var(--vscode-charts-yellow);
+}
+
+.limit .fill, .dot.limit {
+  background: var(--vscode-charts-red);
+}
+
+.card.limit {
+  border-color: var(--vscode-charts-red);
+}
+
+.nums {
+  margin-top: 3px;
+  font-size: 0.85em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.actions button {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border: none;
+  border-radius: 2px;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.actions button:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.unsorted {
+  margin-top: 12px;
+}
+
+.unsorted summary {
+  cursor: pointer;
+}
+
+/* Phase runs */
+
+.section-title {
+  margin: 10px 0 4px;
+  font-size: 1em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vscode-descriptionForeground);
+}
+
+input, textarea, select {
+  box-sizing: border-box;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  font-family: inherit;
+  font-size: inherit;
+  padding: 3px 5px;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  resize: vertical;
+}
+
+.new-phase input {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.new-phase summary, .gate-title {
+  font-weight: 600;
+}
+
+button {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border: none;
+  border-radius: 2px;
+  padding: 3px 8px;
+  margin-top: 4px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notice {
+  margin: 6px 0;
+  padding: 6px;
+  border-left: 3px solid var(--vscode-charts-yellow);
+  background: var(--vscode-editorWidget-background);
+}
+
+.run {
+  margin-top: 8px;
+  border: 1px solid var(--vscode-panel-border);
+  border-left: 3px solid var(--vscode-charts-purple, var(--vscode-focusBorder));
+  border-radius: 4px;
+  padding: 6px 8px 8px;
+}
+
+.activity {
+  margin-top: 3px;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-working {
+  background: var(--vscode-charts-blue);
+  color: var(--vscode-editor-background);
+}
+
+.status-waiting {
+  background: var(--vscode-charts-yellow);
+  color: var(--vscode-editor-background);
+}
+
+.status-error, .status-stopped {
+  background: var(--vscode-charts-red);
+  color: var(--vscode-editor-background);
+}
+
+.status-done {
+  background: var(--vscode-charts-green);
+  color: var(--vscode-editor-background);
+}
+
+.gate {
+  margin-top: 8px;
+  padding: 6px;
+  border: 1px solid var(--vscode-charts-yellow);
+  border-radius: 4px;
+}
+
+.gate.inactive {
+  border-color: var(--vscode-panel-border);
+}
+
+.note {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  color: var(--vscode-descriptionForeground);
+}
+
+pre.message {
+  margin: 4px 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--vscode-editor-font-family);
+  background: var(--vscode-textCodeBlock-background);
+  padding: 4px;
+}
