@@ -25,6 +25,8 @@ window.addEventListener('message', e => {
 });
 // Idle times move on even when no transcript changes.
 setInterval(() => state && render(), 30000);
+// Cache countdowns tick in place, without redrawing the board.
+setInterval(() => document.querySelectorAll('[data-call-at]').forEach(n => updateCacheChip(/** @type {HTMLElement} */ (n))), 1000);
 vscode.postMessage({ type: 'ready' });
 
 function render() {
@@ -239,8 +241,14 @@ function phaseSection(/** @type {any} */ phase) {
   const columns = el('div', 'columns');
   for (const role of COLUMNS) {
     const col = el('div', 'column');
-    col.append(el('h3', '', role));
     const chats = phase.columns[role];
+    const heading = el('h3', '', role);
+    const total = chats.reduce((/** @type {any} */ t, /** @type {any} */ c) =>
+      ({ added: t.added + c.changes.added, removed: t.removed + c.changes.removed }), { added: 0, removed: 0 });
+    if (total.added || total.removed) {
+      heading.append(' ', changeSpans(total));
+    }
+    col.append(heading);
     if (!chats.length) {
       col.append(el('p', 'muted empty', 'none'));
     }
@@ -272,11 +280,16 @@ function card(/** @type {any} */ c, /** @type {string} */ number) {
     meta.append(el('span', 'muted', 'set by you'));
   }
   meta.append(el('span', 'muted', idle(c.lastAt)));
-  const idleMs = Date.now() - (c.lastAt ?? 0);
-  if (c.calls && idleMs > CACHE_TTL_MS && idleMs < 24 * 3600 * 1000) {
-    const cold = el('span', 'chip cold', 'cache cold');
-    cold.title = 'Over 5 minutes idle: the next message re-writes the whole chat to the cache.';
-    meta.append(cold);
+  if (c.calls && c.lastCallAt) {
+    const cache = el('span', 'chip');
+    cache.dataset.callAt = String(c.lastCallAt);
+    updateCacheChip(cache);
+    meta.append(cache);
+  }
+  if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
+    const alert = el('span', 'chip alert', 'edited the project');
+    alert.title = `A ${c.role} should change nothing in the project.`;
+    meta.append(alert);
   }
   box.append(meta);
 
@@ -293,6 +306,13 @@ function card(/** @type {any} */ c, /** @type {string} */ number) {
     + `fresh input ${tokens(c.totals.input)}, output ${tokens(c.totals.output)}${c.model ? `, ${c.model}` : ''}`;
   box.append(nums);
 
+  if (c.changes.files) {
+    const changes = el('div', 'nums');
+    changes.append(changeSpans(c.changes), el('span', 'muted', ` · ${c.changes.files} file${c.changes.files > 1 ? 's' : ''}`));
+    changes.title = 'Lines changed by this chat\'s edit tools in files inside the project. Changes made through shell commands are not counted.';
+    box.append(changes);
+  }
+
   const actions = el('div', 'actions');
   actions.append(
     button('Copy last reply', () => vscode.postMessage({ type: 'copy', id: c.id })),
@@ -301,6 +321,29 @@ function card(/** @type {any} */ c, /** @type {string} */ number) {
   );
   box.append(actions);
   return box;
+}
+
+function changeSpans(/** @type {{added: number, removed: number}} */ c) {
+  const span = el('span', 'changes');
+  span.append(el('span', 'added', `+${c.added.toLocaleString()}`), ' ', el('span', 'removed', `−${c.removed.toLocaleString()}`));
+  return span;
+}
+
+/** Counts down the 5-minute prompt cache from the chat's last model call, then shows it cold. */
+function updateCacheChip(/** @type {HTMLElement} */ chip) {
+  const since = Date.now() - Number(chip.dataset.callAt);
+  const left = CACHE_TTL_MS - since;
+  if (left > 0) {
+    const s = Math.ceil(left / 1000);
+    chip.className = 'chip warm';
+    chip.textContent = `cache ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    chip.title = 'The prompt cache stays warm for 5 minutes after the last model call. A message sent now re-reads the chat at the cheap cached price.';
+  } else {
+    chip.className = 'chip cold';
+    chip.textContent = 'cache cold';
+    chip.title = 'Over 5 minutes since the last model call: the next message re-writes the whole chat to the cache.';
+    chip.hidden = since > 24 * 3600 * 1000;
+  }
 }
 
 function el(/** @type {string} */ tag, cls = '', text = '') {

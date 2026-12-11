@@ -317,3 +317,30 @@ pre.message {
   background: var(--vscode-textCodeBlock-background);
   padding: 4px;
 }
+
+/* Lines changed and the cache countdown */
+
+.added {
+  color: var(--vscode-charts-green);
+}
+
+.removed {
+  color: var(--vscode-charts-red);
+}
+
+.column h3 .changes {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: normal;
+}
+
+.chip.warm {
+  background: var(--vscode-charts-green);
+  color: var(--vscode-editor-background);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip.alert {
+  background: var(--vscode-charts-orange);
+  color: var(--vscode-editor-background);
+}

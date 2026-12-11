@@ -63,3 +63,32 @@ test('reads only appended bytes and waits for a line to finish', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('counts lines changed in the project and when each call was sent', () => {
+  const root = path.resolve('/Work');
+  const cwd = path.join(root, 'Game');
+  const zombies = path.join(cwd, 'sim', 'Zombies.cs');
+  const edit = (at: string, toolUseResult: object) =>
+    JSON.stringify({ type: 'user', timestamp: at, cwd, message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] }, toolUseResult });
+  const log = new ChatLog('none', 'e');
+  log.ingest([
+    user('Step Z1: build it', '2026-12-11T08:00:00Z'),
+    assistant('m1', '2026-12-11T08:00:40Z', usage(1, 0, 100, 1), [{ type: 'tool_use', name: 'Edit' }]),
+    edit('2026-12-11T08:00:41Z', {
+      filePath: zombies,
+      structuredPatch: [{ lines: [' keep', '-old one', '-old two', '+new one', '+new two', '+new three'] }, { lines: ['+added'] }],
+    }),
+    // A new file: every line counts as added. Paths compare without case.
+    edit('2026-12-11T08:00:42Z', { type: 'create', filePath: path.join(cwd, 'sim', 'New.cs').toLowerCase(), content: 'a\nb\nc\n', structuredPatch: [] }),
+    // The same file again counts once among files.
+    edit('2026-12-11T08:00:43Z', { filePath: zombies, structuredPatch: [{ lines: ['-gone'] }] }),
+    // Throwaway probes and memory notes are outside the project.
+    edit('2026-12-11T08:00:44Z', { type: 'create', filePath: path.join(root, 'z1-probe', 'Zombies.cs'), content: 'x\ny\n', structuredPatch: [] }),
+    edit('2026-12-11T08:00:45Z', { type: 'create', filePath: path.join(root, 'me', '.claude', 'projects', 'g', 'memory', 'note.md'), content: 'x\n', structuredPatch: [] }),
+    assistant('m2', '2026-12-11T08:02:00Z', usage(1, 100, 10, 1), [{ type: 'text', text: 'Done.' }]),
+    '',
+  ].join('\n'));
+  assert.deepEqual(log.stats.changes, { added: 4 + 3, removed: 3, files: 2 });
+  // m2 was sent right after the last tool result, not when its reply was written.
+  assert.equal(log.stats.lastCallAt, Date.parse('2026-12-11T08:00:45Z'));
+});

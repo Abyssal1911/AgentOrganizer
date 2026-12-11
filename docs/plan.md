@@ -31,8 +31,14 @@ project, and later runs whole phases on its own through the Claude Agent SDK.
   without one take the phase of the developer chat they overlap most in time.
   The owner can override role and phase per chat.
 - Per chat: context size now (colour: green, amber at 150k, red at 250k,
-  configurable), peak, calls, tokens, estimated cost at list price, idle time
-  with a "cache cold" mark after 5 minutes.
+  configurable), peak, calls, tokens, estimated cost at list price, idle time,
+  and a 5-minute countdown from the last model call (when the request was
+  sent) that turns into "cache cold".
+- Lines changed: counted from each Edit/Write result (`toolUseResult`:
+  `structuredPatch` lines, or the content of a created file), only for files
+  inside the chat's working directory, so probes and memory notes don't count.
+  Shell-made changes are not counted. Column headers total them per role; a
+  director or auditor with any project edit gets an "edited the project" chip.
 - Buttons: copy the chat's last reply; open the chat in VS Code's chat window
   (`agent-host-session://ahp-session/<id>`, the link VS Code's own chat list
   uses), or show the last reply for chats VS Code doesn't hold.

@@ -1,5 +1,13 @@
 import * as fs from 'fs';
+import { isInside } from './paths';
 import { costOf, Usage, zeroUsage } from './pricing';
+
+/** Lines changed by the chat's own edit tools in files inside its project. */
+export interface Changes {
+  added: number;
+  removed: number;
+  files: number;
+}
 
 export interface ChatStats {
   id: string;
@@ -7,6 +15,8 @@ export interface ChatStats {
   firstPrompt: string;
   firstAt?: number;
   lastAt?: number;
+  /** When the latest model call was sent: the prompt cache's clock starts here. */
+  lastCallAt?: number;
   model?: string;
   calls: number;
   /** Tokens the model read on the latest call: the chat's current size. */
@@ -15,6 +25,7 @@ export interface ChatStats {
   totals: Usage;
   costUsd: number;
   lastReply: string;
+  changes: Changes;
 }
 
 interface Call {
@@ -33,12 +44,14 @@ export class ChatLog {
   private lastCallId?: string;
   private replyCallId?: string;
   private replyParts: string[] = [];
+  private lastInputAt?: number;
+  private changedFiles = new Set<string>();
   readonly stats: ChatStats;
 
   constructor(readonly file: string, id: string) {
     this.stats = {
       id, file, firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
-      totals: zeroUsage(), costUsd: 0, lastReply: '',
+      totals: zeroUsage(), costUsd: 0, lastReply: '', changes: { added: 0, removed: 0, files: 0 },
     };
   }
 
@@ -96,18 +109,55 @@ export class ChatLog {
       this.stats.lastAt = Math.max(this.stats.lastAt ?? at, at);
     }
     if (r.type === 'user') {
+      // A prompt or tool result: the next model call is sent right after it.
+      this.lastInputAt = Number.isNaN(at) ? this.lastInputAt : at;
       const prompt = promptText(r.message?.content);
       if (prompt && !this.stats.firstPrompt) {
         this.stats.firstPrompt = prompt;
       }
+      if (r.toolUseResult && typeof r.cwd === 'string') {
+        this.ingestEdit(r.toolUseResult, r.cwd);
+      }
     } else if (r.type === 'assistant') {
-      this.ingestAssistant(r.message);
+      this.ingestAssistant(r.message, at);
     }
   }
 
-  private ingestAssistant(m: any): void {
+  /** Counts an Edit or Write result; files outside the project (probes, notes) don't count. */
+  private ingestEdit(t: any, cwd: string): void {
+    const file = typeof t?.filePath === 'string' ? t.filePath : '';
+    if (!file || !isInside(file, cwd)) {
+      return;
+    }
+    const c = this.stats.changes;
+    if (Array.isArray(t.structuredPatch) && t.structuredPatch.length) {
+      for (const hunk of t.structuredPatch) {
+        for (const line of hunk?.lines ?? []) {
+          if (line.startsWith('+')) {
+            c.added++;
+          } else if (line.startsWith('-')) {
+            c.removed++;
+          }
+        }
+      }
+    } else if (t.type === 'create' && typeof t.content === 'string') {
+      c.added += t.content.split('\n').length - (t.content.endsWith('\n') ? 1 : 0);
+    } else {
+      return;
+    }
+    this.changedFiles.add(file.toLowerCase());
+    c.files = this.changedFiles.size;
+  }
+
+  private ingestAssistant(m: any, at: number): void {
     if (!m?.id || !m.usage || m.model === '<synthetic>') {
       return;
+    }
+    if (!this.calls.has(m.id)) {
+      const sent = this.lastInputAt ?? (Number.isNaN(at) ? undefined : at);
+      if (sent !== undefined) {
+        this.stats.lastCallAt = Math.max(this.stats.lastCallAt ?? sent, sent);
+      }
     }
     const u = m.usage;
     // Lines of one call repeat its usage; the last line has the final output count.
@@ -140,9 +190,13 @@ export class ChatLog {
     this.offset = 0;
     this.partial = '';
     this.calls.clear();
-    this.lastCallId = this.replyCallId = undefined;
+    this.lastCallId = this.replyCallId = this.lastInputAt = undefined;
     this.replyParts = [];
-    Object.assign(this.stats, { firstPrompt: '', firstAt: undefined, lastAt: undefined, model: undefined });
+    this.changedFiles.clear();
+    Object.assign(this.stats, {
+      firstPrompt: '', firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined,
+      changes: { added: 0, removed: 0, files: 0 },
+    });
   }
 
   private summarize(): void {

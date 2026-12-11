@@ -1,7 +1,7 @@
 import { detect, phaseOf, Role } from './classify';
 import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
-import { ChatStats } from './transcripts';
+import { Changes, ChatStats } from './transcripts';
 
 export interface Override {
   role?: Role;
@@ -23,11 +23,13 @@ export interface ChatCard {
   model?: string;
   firstAt?: number;
   lastAt?: number;
+  lastCallAt?: number;
   calls: number;
   contextNow: number;
   contextPeak: number;
   totals: Usage;
   costUsd: number;
+  changes: Changes;
 }
 
 export type Column = 'director' | 'developer' | 'auditor';
@@ -104,11 +106,13 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     model: s.model,
     firstAt: s.firstAt,
     lastAt: s.lastAt,
+    lastCallAt: s.lastCallAt,
     calls: s.calls,
     contextNow: s.contextNow,
     contextPeak: s.contextPeak,
     totals: s.totals,
     costUsd: s.costUsd,
+    changes: s.changes,
   };
 }
 

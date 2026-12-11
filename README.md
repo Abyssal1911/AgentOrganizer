@@ -20,9 +20,12 @@ Then reload VS Code and open the Agent Organizer icon in the activity bar.
 
 Every Claude chat of the selected project, grouped by phase, with director,
 developer and auditor side by side. Bars show each chat's current size: green,
-amber from 150k tokens, red from 250k (Settings, Agent Organizer). "Cache cold"
-marks a chat idle for over 5 minutes, whose next message re-writes the whole
-chat to the cache. Costs are estimates at Anthropic list prices.
+amber from 150k tokens, red from 250k (Settings, Agent Organizer). A green
+countdown shows how long the chat's prompt cache stays warm after its last
+model call; then it turns into "cache cold", and the next message re-writes
+the whole chat to the cache. Each card shows lines added and removed in the
+project by that chat's edit tools (not shell commands). Costs are estimates at
+Anthropic list prices.
 
 Roles and phases come from each chat's first message; **Edit** corrects them.
 Start a prompt with a tag such as `[Z2 developer]` to place it exactly.

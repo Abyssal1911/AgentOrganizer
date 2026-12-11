@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { isInside } from '../paths';
 import { AgentRole } from './protocol';
 
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -68,9 +69,4 @@ export function forbiddenGit(command: string): string | undefined {
     }
   }
   return undefined;
-}
-
-export function isInside(file: string, dir: string): boolean {
-  const rel = path.relative(dir.toLowerCase(), file.toLowerCase());
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
