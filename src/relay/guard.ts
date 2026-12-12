@@ -6,6 +6,10 @@ import { AgentRole } from './phase';
 
 export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+/** The model every relay chat runs on: create_session names it, and the board flags a chat that ran another. */
+export const RELAY_MODEL = 'claude-opus-5-5';
+/** The same model as the Agent tool names it. */
+export const AGENT_MODEL = 'opus';
 
 /** Project paths no role writes: the organizer's hooks and texts, and git's own files. */
 const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.git(\/|$)/];
@@ -62,6 +66,10 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     const git = forbiddenGit(String(input.command ?? ''));
     return git && `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
   }
+  const model = modelBlock(toolName, input);
+  if (model) {
+    return model;
+  }
   if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName) && inProject(ctx.project, input.workspace)
     && !isSuccessor(String(input.prompt ?? ''), ctx.role, ctx.phase)) {
     return 'Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project outside this one, named in its approved plan, '
@@ -87,6 +95,22 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     if (!isInside(file, ctx.scratch) && !isInside(file, ctx.memory)) {
       return `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
     }
+  }
+  return undefined;
+}
+
+/**
+ * Blocks a chat or subagent started without naming the relay's model: left
+ * out, it runs its parent's model, which the owner may have changed in the
+ * chat's window. A fork always runs its parent's model and ignores the argument.
+ */
+function modelBlock(toolName: string, input: Record<string, unknown>): string | undefined {
+  if (/(^|__)create_session$/.test(toolName) && input.model !== RELAY_MODEL) {
+    return `Blocked by the Agent Organizer: every relay chat runs on Opus 5.5. Create the chat again with model: "${RELAY_MODEL}" `
+      + '(.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
+  }
+  if (toolName === 'Agent' && input.subagent_type !== 'fork' && input.model !== AGENT_MODEL) {
+    return `Blocked by the Agent Organizer: every subagent runs on Opus 5.5. Start it again with model: "${AGENT_MODEL}".`;
   }
   return undefined;
 }

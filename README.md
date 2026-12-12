@@ -56,8 +56,9 @@ phase name works, and a leading "Phase" is dropped. **Edit** corrects a chat.
 
 The organizer reads the listed projects in the background, also with the
 panel closed. When a chat waits for you, a relay chat passes the size limit,
-or a message reaches a chat that was waiting for you, a pop-up says so and the
-status bar shows the count; click it to open the panel.
+a relay chat's last reply ran on a model other than Opus 5.5, or a message
+reaches a chat that was waiting for you, a pop-up says so and the status bar
+shows the count; click it to open the panel.
 
 ## Phase relay
 

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { detect, phaseOf } from '../src/classify';
 import { handoverPrompt, postToolUse, preToolUse, relayChat, stop } from '../src/relay/hooks';
 import { writeExempt } from '../src/relay/exempt';
+import { RELAY_MODEL } from '../src/relay/guard';
 import { stopFile, writeStop } from '../src/relay/phase';
 import { readCharter } from '../src/relay/view';
 
@@ -109,7 +110,7 @@ test('past the hard cap a chat hands over, exempt or not, told once; then only a
     assert.match(pre('Bash', { command: 'npm test' }) ?? '', /past the hard cap .* must hand over/);
     assert.match(pre('Edit', { file_path: path.join(proj, 'src', 'a.ts') }) ?? '', /must hand over/);
     for (const [tool, input] of [['Write', { file_path: path.join(proj, 'handoff', 'Z2', 'handover-developer-1.md') }], ['Read', {}], ['ToolSearch', {}],
-      ['mcp__host__get_current_session', {}], ['mcp__host__create_session', { prompt: '[Z2 developer Z2a → developer Z2a] reply-to: x' }], ['mcp__host__send_message', { message: 'x' }]] as const) {
+      ['mcp__host__get_current_session', {}], ['mcp__host__create_session', { prompt: '[Z2 developer Z2a → developer Z2a] reply-to: x', model: RELAY_MODEL }], ['mcp__host__send_message', { message: 'x' }]] as const) {
       assert.equal(pre(tool, input), undefined, tool);
     }
     assert.equal(preToolUse({ session_id: 'other', transcript_path: path.join(dir, 'dev.jsonl'), tool_name: 'Bash', tool_input: { command: 'ls' } }, proj, state), undefined);

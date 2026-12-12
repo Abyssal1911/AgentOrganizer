@@ -63,3 +63,14 @@ test('the status bar counts waits and hand-overs, and hides with none', () => {
   assert.equal(countText(eventsOf('Game', card('d', { contextNow: LIMIT }), LIMIT, now)), '1 to hand over');
   assert.equal(countText(eventsOf('Game', card('e', { wokenWhileWaiting: 1 }), LIMIT, now)), undefined);
 });
+
+test('a relay chat whose last reply ran on a model other than Opus 5.5 raises an event, counted on the status bar', () => {
+  const tracker = new EventTracker();
+  const fable = card('f', { model: 'claude-fable-5' });
+  const first = tracker.update([fable, card('o', { model: 'claude-opus-5-5' }), card('d', { model: 'claude-opus-5.5' }), card('n'),
+    card('x', { model: 'claude-fable-5', inRelay: false })].flatMap(c => eventsOf('Game', c, LIMIT, now)));
+  assert.deepEqual(first.map(e => e.key), ['model:f:claude-fable-5']);
+  assert.match(first[0].text, /^Game: f ran its last reply on claude-fable-5, not Opus 5\.5/);
+  assert.equal(countText(first), '1 on another model');
+  assert.equal(tracker.update(eventsOf('Game', fable, LIMIT, now)).length, 0);
+});

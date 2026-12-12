@@ -1,4 +1,5 @@
 import { ChatCard, PhaseGroup } from './board';
+import { RELAY_MODEL } from './relay/guard';
 
 /** Chats quiet for longer than this raise nothing: an abandoned question from last week is not news. */
 const RECENT_MS = 24 * 3600 * 1000;
@@ -10,7 +11,7 @@ export interface Event {
   key: string;
   card: ChatCard;
   text: string;
-  kind: 'wait' | 'stop' | 'noreply' | 'handover' | 'woken';
+  kind: 'wait' | 'stop' | 'noreply' | 'handover' | 'woken' | 'model';
 }
 
 /** What a chat raises now, with the project's name in front. */
@@ -29,6 +30,10 @@ export function eventsOf(project: string, c: ChatCard, limitTokens: number, now:
   }
   if (c.inRelay && c.contextNow >= limitTokens) {
     out.push({ key: `handover:${c.id}`, card: c, kind: 'handover', text: `${name} is past the size limit (${Math.round(c.contextNow / 1000)}k) and should hand over.` });
+  }
+  // Older transcripts write the model with a dot: claude-opus-5.5.
+  if (c.inRelay && c.model && c.model.replace(/\./g, '-') !== RELAY_MODEL) {
+    out.push({ key: `model:${c.id}:${c.model}`, card: c, kind: 'model', text: `${name} ran its last reply on ${c.model}, not Opus 5.5. Set Opus 5.5 in the chat's window.` });
   }
   if (c.wokenWhileWaiting) {
     out.push({ key: `woken:${c.id}:${c.wokenWhileWaiting}`, card: c, kind: 'woken', text: `${name} got a chat message while waiting for you; check it did not act on it.` });
@@ -73,6 +78,7 @@ export function countText(events: Event[]): string | undefined {
     count('stop') ? `${count('stop')} relay stopped` : '',
     count('wait') ? `${count('wait')} waiting for you` : '',
     count('handover') ? `${count('handover')} to hand over` : '',
+    count('model') ? `${count('model')} on another model` : '',
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : undefined;
 }

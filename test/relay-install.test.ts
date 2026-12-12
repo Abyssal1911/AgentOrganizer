@@ -64,11 +64,11 @@ test('the hooks join the settings without disturbing the rest', () => {
   assert.equal(next.hooks.Stop[0].hooks[0].command, commands.stop);
   assert.equal(next.hooks.PostToolUse.length, 1);
   assert.equal(next.hooks.PostToolUse[0].hooks[0].command, commands.post);
-  // Both tool hooks see the shell, the edit tools and the agent host's chat tools (named mcp__host__..., probe A2c 4).
+  // Both tool hooks see the shell, the edit tools, the agent host's chat tools (named mcp__host__..., probe A2c 4) and subagents.
   for (const entry of [next.hooks.PreToolUse[1], next.hooks.PostToolUse[0]]) {
     const matcher = new RegExp(`^(?:${entry.matcher})$`);
-    assert.deepEqual(['Bash', 'PowerShell', 'Edit', 'mcp__host__send_message', 'mcp__host__create_session', 'Read', 'mcp__host__list_sessions'].map(t => matcher.test(t)),
-      [true, true, true, true, true, false, false]);
+    assert.deepEqual(['Bash', 'PowerShell', 'Edit', 'mcp__host__send_message', 'mcp__host__create_session', 'Agent', 'Read', 'mcp__host__list_sessions'].map(t => matcher.test(t)),
+      [true, true, true, true, true, true, false, false]);
   }
   assert.deepEqual(withHooks(next, commands), next, 'running the setup again changes nothing');
 });
