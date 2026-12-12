@@ -174,7 +174,8 @@ test('the director, and the exempt chat itself, are told its size once per new 1
     const director = transcript(dir, 'dir', '[Z2 director]\nYou are the director.');
     const developer = transcript(dir, 'dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a');
     const other = transcript(dir, 'other', '[Z2 director → developer Z2b] reply-to: x\nStep Z2b');
-    const post = (file: string, session: string) => postToolUse({ session_id: session, transcript_path: file, tool_name: 'Read' }, proj, state);
+    // A tool the hook matcher names: the notice only ever follows one of those.
+    const post = (file: string, session: string) => postToolUse({ session_id: session, transcript_path: file, tool_name: 'mcp__host__send_message' }, proj, state);
     writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 developer: Z2a', step: 6 } });
     assert.match(post(director, 'dir') ?? '', /Z2 developer: Z2a holds a context exemption and is past 600k tokens/);
     assert.equal(post(director, 'dir'), undefined);
