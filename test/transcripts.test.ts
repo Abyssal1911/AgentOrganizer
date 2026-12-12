@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
+import { buildBoard } from '../src/board';
 import { ChatLog } from '../src/transcripts';
 
 const user = (text: string, at: string) => JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content: [{ type: 'text', text }] } });
@@ -125,4 +126,22 @@ test('the task follows each new step\'s prompt, but not a message to a director'
   director.ingest([user('You are the director of phase Z2.', at), user('[Z2 developer Z2a → director] reply-to: x\nPlan: add it.', at), ''].join('\n'));
   assert.equal(director.stats.stepStarts.length, 1);
   assert.equal(director.stats.task?.line, 'You are the director of phase Z2');
+});
+
+test('a step that turns quick and back keeps its task line, and its card follows the code', () => {
+  const log = new ChatLog('none', 'q');
+  const prompts = [
+    '[Z2 director → developer Z2c] reply-to: x\n\n## Goal\nFix the typo in the spawn menu.',
+    '[Z2 director → developer Z2c-quick] reply-to: x\n\nYes, do it as a quick step; send the one report.',
+    '[Z2 director → developer Z2c] reply-to: x\n\nThis has grown past the bound; stop and send a plan.',
+  ];
+  const titles = prompts.map((text, i) => {
+    log.ingest(user(text, `2026-12-11T08:0${i}:00Z`) + '\n');
+    assert.equal(log.stats.task?.line, 'Fix the typo in the spawn menu');
+    return buildBoard([log.stats], new Map(), {}).phases[0].columns.developer[0].title;
+  });
+  assert.deepEqual(titles, ['Z2 developer: Z2c', 'Z2 developer: Z2c-quick', 'Z2 developer: Z2c']);
+  assert.equal(log.stats.stepStarts.length, 3);
+  log.ingest(user('Step Z2d-quick: rename the menu.', '2026-12-11T08:09:00Z') + '\n');
+  assert.equal(log.stats.task?.line, 'Rename the menu');
 });

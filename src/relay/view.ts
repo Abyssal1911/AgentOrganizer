@@ -123,15 +123,17 @@ export function readCharter(project: string, phase: string): Charter {
   const file = `handoff/${phaseFolder(phase)}/charter.md`;
   let text: string;
   try {
-    text = fs.readFileSync(path.join(project, file), 'utf8');
+    text = fs.readFileSync(path.join(project, file), 'utf8').replace(/\r/g, '');
   } catch {
     return { status: 'missing', rounds: DEFAULT_ROUNDS, file };
   }
   const line = /^\s*Status:\s*(.+)$/im.exec(text)?.[1].trim();
   const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
+  // A goal that still holds the template's "<...>" is not written yet.
+  const goal = (/^#+\s*goal\b.*\n([\s\S]*?)(?=^#|(?![\s\S]))/im.exec(text)?.[1] ?? '').replace(/<!--[\s\S]*?-->/g, '');
   return {
     status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file,
-    goal: taskOf(/^#+\s*goal\b.*\n([\s\S]*?)(?=^#|(?![\s\S]))/im.exec(text)?.[1] ?? ''),
+    goal: /<[^>\n]+>/.test(goal) ? undefined : taskOf(goal),
     stepHours: cap(/time cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^([\d,]+(?:\.\d+)?)\s*(h|hours?|m|mins?|minutes?)\b/i, m => number(m[1])! / (/^m/i.test(m[2]) ? 60 : 1)),
     stepsPerRun: number(/steps per run[^:\n]*:\s*(\d+)/i.exec(text)?.[1]),
     costUsd: cap(/cost cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^\$\s*([\d,]+(?:\.\d+)?)|^([\d,]+(?:\.\d+)?)\s*(?:dollars?|usd)\b/i, m => number(m[1] ?? m[2])!),

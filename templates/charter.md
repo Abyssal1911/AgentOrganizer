@@ -15,7 +15,8 @@ the step needs them, each naming the risk it guards. Test first is always on. --
 1. <step code>: <goal>. Extras: <none | probe: ... | time marks: ... | line estimate: ...>. Stop here: <none | owner check>
 
 Steps per run: 3
-<!-- The relay runs this many steps, then stops for the owner. Owner checks
+<!-- The relay runs this many steps (quick steps do not count), then stops
+for the owner. Owner checks
 wait until the run ends unless a step's line marks one "stop here". -->
 
 ## Who commits

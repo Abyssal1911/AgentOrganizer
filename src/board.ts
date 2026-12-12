@@ -85,7 +85,7 @@ export function buildBoard(
 ): Board {
   const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id]));
   guessPhases(cards);
-  cards.forEach(card => nameCard(card, titles.get(card.id)));
+  nameCards(cards, titles);
 
   const phases = new Map<string, PhaseGroup>();
   const unsorted: ChatCard[] = [];
@@ -181,26 +181,37 @@ function guessPhases(cards: ChatCard[]): void {
 }
 
 /**
- * The owner's own title wins; else role, phase and step ("A2 developer: A2f", "A2 auditor 2",
- * "A2 director"); else VS Code's title; else role and phase; else the first line toCard set.
+ * The owner's own title wins; else role, phase and step; else VS Code's title;
+ * else role and phase; else the first line toCard set. Cards of one phase that
+ * would show the same title (successive directors, a successor) are told apart
+ * by their first message: " (2)", " (3)". A new chat comes last, and an
+ * archived one keeps its place, so the numbers hold.
  */
-function nameCard(card: ChatCard, vs: VsCodeChat | undefined): void {
-  const role = card.phase && card.role !== 'other' ? `${card.phase} ${card.role}` : undefined;
-  // A relay header without a code (the old format) gives the phase as the step.
+function nameCards(cards: ChatCard[], titles: Map<string, VsCodeChat>): void {
+  const seen = new Map<string, number>();
+  for (const card of [...cards].sort((a, b) => byStart(a, b) || a.id.localeCompare(b.id))) {
+    const vs = titles.get(card.id);
+    const role = card.phase && card.role !== 'other' ? `${card.phase} ${card.role}` : undefined;
+    if (vs?.title && vs.titleSource !== 'auto' && vs.titleSource !== 'agent') {
+      card.title = vs.title;
+    } else {
+      const title = derivedTitle(card, role) ?? vs?.title ?? role ?? card.title;
+      const twin = role ? (seen.get(`${card.phase}\n${title}`) ?? 0) + 1 : 1;
+      seen.set(`${card.phase}\n${title}`, twin);
+      card.title = title + (twin > 1 ? ` (${twin})` : '');
+    }
+    if (vs?.title && vs.title !== card.title) {
+      card.vscodeTitle = vs.title;
+    }
+  }
+}
+
+/** Role, phase and step: "A2 developer: A2f", "A2 auditor 2", "A2 director". */
+function derivedTitle(card: ChatCard, role: string | undefined): string | undefined {
+  // A step equal to the phase (an old relay header, "We are starting step U1") names no step.
   const step = card.role === 'auditor' ? card.step?.match(/^\d+$/)?.[0]
-    : card.role === 'developer' && !(card.inRelay && card.step === card.phase) ? card.step : undefined;
-  const derived = card.role === 'director' ? role : role && step && `${role}${card.role === 'developer' ? ':' : ''} ${step}`;
-  if (vs?.title && vs.titleSource !== 'auto' && vs.titleSource !== 'agent') {
-    card.title = vs.title;
-  } else if (derived) {
-    // A successor's " (2)" keeps it apart from its predecessor.
-    card.title = derived + (/ \(\d+\)$/.exec(vs?.title ?? '')?.[0] ?? '');
-  } else {
-    card.title = vs?.title ?? role ?? card.title;
-  }
-  if (vs?.title && vs.title !== card.title) {
-    card.vscodeTitle = vs.title;
-  }
+    : card.role === 'developer' && card.step !== card.phase ? card.step : undefined;
+  return card.role === 'director' ? role : role && step && `${role}${card.role === 'developer' ? ':' : ''} ${step}`;
 }
 
 function firstLine(text: string): string | undefined {

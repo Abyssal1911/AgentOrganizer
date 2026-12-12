@@ -6,7 +6,8 @@ and the Agent Organizer panel, and can open, steer or stop any chat.
 
 ## A run
 After planning, the relay runs on its own through up to the charter's steps
-per run (default 3), one fresh developer chat per step; then the director
+per run (default 3; quick steps do not count), one fresh developer chat per
+step; then the director
 stops for the owner. Owner checks wait until then unless the charter marks
 one "stop here". Throwaway copies and probes go in the scratch folder,
 `agent-organizer/<project folder>/<phase>/` in the system's temp folder
@@ -26,7 +27,9 @@ Every chat enters the Agent Organizer, under its phase, by a tag: the
 director by its check-in line `[<phase> director]` at the start of a reply
 once the phase is named; every other chat by the header of the first
 message it receives. Until then the chat sits under "Unsorted", and the
-phase's hooks do not apply to it.
+phase's hooks do not apply to it. Claude Code may label a hook's notice
+"hook blocking error" after the call went through: it is information, not a
+failed call.
 
 ## Every message
 - **First line, the header:**
@@ -40,7 +43,9 @@ phase's hooks do not apply to it.
   every message into `handoff/<phase>/` from this line, so keep it exact. A
   later message whose header carries a new code, or a prompt starting
   "Step <code>:", moves that chat's card to the new step. A quick step's
-  code ends in "-quick" (`Z2c-quick`, phase rule 1); it is the same step.
+  code ends in "-quick" (`Z2c-quick`, phase rule 1). A step that turns quick,
+  or back, keeps its chat, card and clock; a new quick step ("Step
+  Z2d-quick:") takes a fresh chat, like any step.
 - **A plan or a report** starts, on the line after the header, with the
   word "Plan" or "Report" ("Plan for Z2a", "Report, round 2"); no other
   message starts so. The organizer counts review rounds by it.

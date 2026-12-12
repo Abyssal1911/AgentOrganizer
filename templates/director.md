@@ -58,7 +58,9 @@ when the step needs them, each with the risk it guards:
 A quick step (phase rule 1) carries the code `<step>-quick`: start one with
 "Step <code>-quick:", or approve a developer's proposal with that code in
 your reply's header. Give the plain code back if it becomes a normal step;
-the step keeps its time cap. Your clean check still runs.
+the step keeps its time cap. Your clean check still runs, and before you
+approve the report, check its `git diff --stat` against rule 1's bound:
+past it, the work is a normal step; ask why it did not stop to plan.
 
 ## Review rounds and caps
 Approve a plan or report, or ask for specific changes. A message that closes
@@ -92,4 +94,5 @@ never later commits on the branch; it names any it leaves out. The
 organizer refuses anything more, and a proposal without a commit; only the
 owner's click runs it.
 Call the auditor at the end of the phase (and mid-phase when you judge it
-useful or the charter asks).
+useful or the charter asks). Its prompt states what it audits under the
+heading "What to audit".

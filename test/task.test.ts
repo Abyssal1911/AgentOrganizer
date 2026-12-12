@@ -22,6 +22,16 @@ test('a step prompt\'s task is the first sentence of its goal, without markdown'
   assert.ok(taskOf(prompt('001-director-developer'))!.full.includes('and fix the false'));
 });
 
+test('an audit prompt\'s task: what to audit, else the subject its first heading names', () => {
+  const read = 'Read the rules first.\n\n';
+  assert.equal(taskOf(`${read}# Audit 2 of phase A1: the ZombieRTS2 way of working\n\nThe owner builds the game by vibe coding.\n\n## Read first\n1. The charter.`)?.line,
+    'The ZombieRTS2 way of working');
+  assert.equal(taskOf(`${read}## Context\nThe owner builds games.\n\n## What to audit\nStep Z2a, commit abc.`)?.line, 'Step Z2a, commit abc');
+  // A goal comes first; a heading with no subject is no task.
+  assert.equal(taskOf('# Step A1a: measurements\n\n## Goal\nMeasure the organizer.')?.line, 'Measure the organizer');
+  assert.equal(taskOf('## Read first\nThe charter.')?.line, 'The charter');
+});
+
 test('a prompt without headings: its first paragraph, the step opening dropped', () => {
   assert.equal(taskOf('Step U1d: long routes on big maps.\n\nFirst, before reading anything else')?.line, 'Long routes on big maps');
   assert.equal(taskOf('We are starting step U1b of ZombieRTS2: a vehicle route planner with\nreversing and three-point turns. Read first')?.line,

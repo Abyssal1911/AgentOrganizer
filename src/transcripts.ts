@@ -1,7 +1,7 @@
 import { editOf, FileEdit } from './edits';
 import { JsonlTail } from './jsonl';
 import { costOf, Usage, zeroUsage } from './pricing';
-import { parseHeader, promptStep } from './classify';
+import { parseHeader, promptStep, stepBase } from './classify';
 import { RelayLog, RelayMessage } from './relay/messages';
 import { TurnState } from './turns';
 import { Task, taskOf } from './task';
@@ -146,7 +146,9 @@ export class ChatLog {
     if (step && !Number.isNaN(at) && step !== this.stats.stepStarts.at(-1)?.step) {
       this.stats.stepStarts.push({ step, at });
       // A director's steps come from its developers' messages; its task stays its own.
-      if (parseHeader(prompt)?.to !== 'director') {
+      // A step that turns quick, or back, is the same task.
+      const before = this.stats.stepStarts.at(-2)?.step;
+      if (parseHeader(prompt)?.to !== 'director' && (!before || stepBase(before) !== stepBase(step))) {
         this.stats.task = taskOf(prompt) ?? this.stats.task;
       }
     }

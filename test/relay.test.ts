@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { buildBoard } from '../src/board';
 import { asksOwner } from '../src/relay/messages';
 import { mirror } from '../src/relay/mirror';
-import { Charter, relayEntries, relayViews } from '../src/relay/view';
+import { Charter, readCharter, relayEntries, relayViews } from '../src/relay/view';
 import { ChatLog } from '../src/transcripts';
 import { chat } from './helpers';
 
@@ -144,6 +144,24 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
   relayViews(board, entries, new Map(), () => ({ ...approved, goal: { line: 'Zombies for Z2', full: 'Zombies for Z2.' } }), { limitTokens: 250000, capTokens: 500000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now);
   assert.equal(board.phases[0].columns.director[0].task?.line, 'Zombies for Z2');
   assert.equal(board.phases[0].columns.developer[0].task, developerTask);
+});
+
+test('a draft charter\'s goal placeholder is no goal; a goal is read whatever the line endings', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-draft-'));
+  try {
+    fs.mkdirSync(path.join(project, 'handoff', 'Z2'), { recursive: true });
+    const draft = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'charter.md'), 'utf8').replace(/\r\n/g, '\n');
+    const goal = (text: string) => {
+      fs.writeFileSync(path.join(project, 'handoff', 'Z2', 'charter.md'), text);
+      return readCharter(project, 'Z2').goal?.line;
+    };
+    assert.equal(goal(draft), undefined);
+    const written = draft.replace(/Base commit: <[^>]*>/, 'Zombies that wander. Base commit: abc.');
+    assert.equal(goal(written), 'Zombies that wander');
+    assert.equal(goal(written.replace(/\n/g, '\r\n')), 'Zombies that wander');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 });
 
 test('messages are mirrored once, numbered after what the folder holds', () => {

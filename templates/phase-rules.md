@@ -14,9 +14,10 @@ test commands); where the two differ on who approves a plan, this file wins
    step prompt, a review or an audit already names, with one obvious way to
    do it, about 20 lines or fewer (tests included) in at most two files. The
    director starts one, or approves the developer's short proposal. It still
-   takes test first, one report, the commit and the director's clean check;
-   no audit unless the director asks. Past that size, or at a choice, it
-   becomes a normal step: stop and plan. The stop list (rule 7) holds.
+   takes test first (where it changes code, rule 4), one report, the commit
+   and the director's clean check; no audit unless the director asks. Past
+   that size, or at a choice, it becomes a normal step: stop and plan. The
+   stop list (rule 7) holds.
 
 2. **Ask when something is unclear.** Number the questions; give lettered
    options plus a fill-in ("c) other: ___"). Answer questions in words, never
