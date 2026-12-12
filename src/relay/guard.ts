@@ -2,7 +2,7 @@ import * as path from 'path';
 import { isInside } from '../paths';
 import { AgentRole } from './phase';
 
-const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /** Project paths no role writes: the organizer's hooks and texts, and git's own files. */

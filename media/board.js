@@ -87,10 +87,11 @@ function header(/** @type {any} */ board) {
   tools.append(prompt, setup);
   const plan = state.merge?.plan;
   if (state.merge) {
-    const merge = button(plan ? `Merge ${plan.branch} into ${plan.target}…` : 'Merge (refused)', () => vscode.postMessage({ type: 'merge' }));
+    const merge = button(plan ? `Merge ${plan.branch} at ${plan.commit.slice(0, 7)} into ${plan.target}…` : 'Merge (refused)', () => vscode.postMessage({ type: 'merge' }));
     merge.disabled = !plan;
     merge.title = plan
       ? `The director's proposal (${state.merge.file}). Makes a merge commit on ${plan.target}, after you confirm; nothing is pushed. On a conflict nothing changes and the files are listed.`
+        + (plan.later ? ` ${plan.branch} has ${plan.later} later commit(s); they are not part of this merge.` : '')
       : state.merge.refused;
     tools.append(merge);
   }

@@ -8,7 +8,8 @@ phase rules apply.
 2. **Plan, and send the plan to the director.** You propose the solution:
    what changes where, the checks that will prove it, a line estimate per
    file and for the step, and numbered questions if anything is unclear.
-   Wait for approval; the
+   Start it with the word "Plan" after the header, and a report with
+   "Report" (`relay-protocol.md`, "Every message"). Wait for approval; the
    director's approval counts as the owner's while the phase charter is
    approved. The director advises and critiques; a mechanism it suggests is
    measured before you build on it, and you say so if it does not hold.

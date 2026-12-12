@@ -67,9 +67,9 @@ export function hookLibrary(srcRoot: string, project: string): FileChange[] {
 }
 
 /** The hook commands for a project; forward slashes work in every shell Claude Code uses. */
-export function hookCommands(project: string, limitTokens: number): { pre: string; post: string; stop: string } {
+export function hookCommands(project: string, limitTokens: number, capTokens: number): { pre: string; post: string; stop: string } {
   const script = path.join(project, LIB_DIR, 'relay', 'hooks.js').replace(/\\/g, '/');
-  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${limitTokens}` };
+  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${limitTokens} ${capTokens}` };
 }
 
 /** A settings hook entry the organizer installed. */
@@ -104,7 +104,7 @@ export interface HookHealth {
  * write now. A hook that fails to start lets every call through without a
  * word to the owner, so the board shows this instead.
  */
-export function hookHealth(srcRoot: string, project: string, limitTokens: number): HookHealth {
+export function hookHealth(srcRoot: string, project: string, limitTokens: number, capTokens: number): HookHealth {
   if (!fs.existsSync(path.join(project, ORGANIZER_DIR))) {
     return { state: 'none', text: '' };
   }
@@ -119,7 +119,7 @@ export function hookHealth(srcRoot: string, project: string, limitTokens: number
     return { state: 'missing', text: 'Hooks missing: the relay\'s rules are not enforced. Run "Update relay files".' };
   }
   const stale = hookLibrary(srcRoot, project).some(c => c.state !== 'same')
-    || JSON.stringify(withHooks(settings, hookCommands(project, limitTokens))) !== JSON.stringify(settings);
+    || JSON.stringify(withHooks(settings, hookCommands(project, limitTokens, capTokens))) !== JSON.stringify(settings);
   return stale
     ? { state: 'stale', text: 'Hooks out of date: they run an older version of the organizer\'s rules. Run "Update relay files".' }
     : { state: 'ok', text: 'Hooks up to date.' };

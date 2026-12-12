@@ -1,4 +1,5 @@
-import { detect, phaseOf, Role } from './classify';
+import { detect, parseHeader, phaseOf, Role } from './classify';
+import { chatIdOf } from './relay/messages';
 import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
 import type { Exemption } from './relay/exempt';
@@ -43,6 +44,8 @@ export interface ChatCard {
   busy: ChatStats['busy'];
   /** Set when the chat lives in VS Code's chat window. */
   vscodeChatId?: string;
+  /** The chat that set this one up: the VS Code chat id in its first message's reply-to link. */
+  replyTo?: string;
   model?: string;
   firstAt?: number;
   lastAt?: number;
@@ -141,6 +144,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     turnOpen: s.turnOpen,
     busy: s.busy,
     vscodeChatId: vs?.chatId,
+    replyTo: chatIdOf(parseHeader(s.firstPrompt)?.replyTo),
     model: s.model,
     firstAt: s.firstAt,
     lastAt: s.lastAt,

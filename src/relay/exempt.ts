@@ -1,14 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ChatCard } from '../board';
-import type { RelayMessage } from './messages';
 import { phaseFolder, scratchDir } from './phase';
 import type { RelayEntry } from './view';
 
 /**
  * A context exemption: the director lets a developer work past the hand-over
- * limit. Only a line in the director's own message grants or ends it; the
- * developer states in each message to the director whether it still needs it.
+ * limit. Only a line in a message from the developer's own director (the
+ * chat in its first message's reply-to link, or that director's successors)
+ * grants or ends it; the developer states in each message to the director
+ * whether it still needs it.
  */
 const LINE = /^\s*Context exemption:\s*(granted|ended|still needed|can hand over)\s*$/im;
 
@@ -34,13 +35,17 @@ export function exemptionLine(text: string): string | undefined {
   return LINE.exec(text)?.[1].toLowerCase();
 }
 
-/** Marks each developer the director exempted, with its latest statement. */
+/** Marks each developer its own director exempted, with its latest statement. */
 export function exemptions(cards: ChatCard[], entries: RelayEntry[]): void {
+  const byChat = new Map(cards.flatMap(c => c.vscodeChatId ? [[c.vscodeChatId, c]] : []));
+  const byId = new Map(cards.map(c => [c.id, c]));
   for (const card of cards) {
+    const director = card.role === 'developer' ? ownDirector(card, byChat) : undefined;
     let exempt: Exemption | undefined;
     for (const e of entries.filter(e => !e.message.cancelled)) {
       const line = exemptionLine(e.message.text);
-      if (e.to.id === card.id && card.role === 'developer' && e.from.id && e.from.role === 'director' && (line === 'granted' || line === 'ended')) {
+      const from = byId.get(e.from.id ?? '');
+      if (e.to.id === card.id && director && from?.role === 'director' && first(from, byChat) === director && (line === 'granted' || line === 'ended')) {
         exempt = line === 'granted' ? exempt ?? { since: e.message.at } : undefined;
       } else if (exempt && e.from.id === card.id && e.to.role === 'director') {
         exempt.statement = line === 'still needed' || line === 'can hand over' ? line : null;
@@ -50,17 +55,32 @@ export function exemptions(cards: ChatCard[], entries: RelayEntry[]): void {
   }
 }
 
+/** The director that set the developer up, or the developer it took over from, as the first of its line of hand-overs. */
+function ownDirector(dev: ChatCard, byChat: Map<string, ChatCard>): ChatCard | undefined {
+  const director = setter(first(dev, byChat), byChat);
+  return director?.role === 'director' ? first(director, byChat) : undefined;
+}
+
+/** The first chat of the card's line of hand-overs: each was set up by a chat of the same role. */
+function first(card: ChatCard, byChat: Map<string, ChatCard>): ChatCard {
+  const line = new Set([card]);
+  let head = card;
+  for (let up = setter(head, byChat); up?.role === card.role && !line.has(up); up = setter(head, byChat)) {
+    line.add(up);
+    head = up;
+  }
+  return head;
+}
+
+function setter(card: ChatCard, byChat: Map<string, ChatCard>): ChatCard | undefined {
+  return card.replyTo ? byChat.get(card.replyTo) : undefined;
+}
+
 export function exemptState(cards: ChatCard[]): Record<string, ExemptState> {
   return Object.fromEntries(cards.flatMap(c => c.exempt ? [[c.id, { ...c.exempt, title: c.title, step: Math.floor(c.contextNow / SIZE_STEP) }]] : []));
 }
 
-/** The statement of the latest message to the director since `from`: null when that message has none, undefined when none was sent. */
-export function turnStatement(sent: RelayMessage[], from: number): string | null | undefined {
-  const last = sent.filter(m => m.at >= from && !m.cancelled && m.header?.to === 'director').at(-1);
-  return last && (exemptionLine(last.text) ?? null);
-}
-
-/** Per phase, in its scratch folder, written by the extension for the Stop hook: the exempt chats by transcript id. */
+/** Per phase, in its scratch folder, written by the extension for the hooks: the exempt chats by transcript id. */
 export function exemptFile(project: string, phase: string): string {
   return path.join(scratchDir(project, phaseFolder(phase)), 'relay-exempt.json');
 }

@@ -36,8 +36,9 @@ reviewer, not the mechanic.
   over"): only when the task is very complex and the developer's built-up
   context is needed to finish it; a fresh chat with a good handover note is
   the default. End it when the developer says it can hand over, or when its
-  messages stop saying. Its statement each message and your end line are
-  what bound it.
+  messages stop saying. Its statement each message, your end line and the
+  hard cap bound it. Only a grant to a developer you (or the director you
+  took over from) set up counts.
 - **Change nothing in the project.** Throwaway copies and probes go in the
   scratch folder your protocol names. You may write the phase's files under
   `handoff/<phase>/`: the charter and your handover notes.
@@ -85,8 +86,10 @@ When you approve the last report of a run, tell the owner: what was built,
 the owner checks that waited for this stop, and that the merge is theirs.
 Propose the merge for the board's Merge button: write
 `handoff/<phase>/merge-proposal.json` with exactly
-`{ "branch": "<the step's branch>", "target": "<the branch to merge into>", "message": "<one line>" }`,
-from the developer's last approved report. The organizer refuses anything
-more; only the owner's click runs it.
+`{ "branch": "<the step's branch>", "target": "<the branch to merge into>", "commit": "<the hash of the last approved commit>", "message": "<one line>" }`,
+from the developer's last approved report. The button merges that commit,
+never later commits on the branch; it names any it leaves out. The
+organizer refuses anything more, and a proposal without a commit; only the
+owner's click runs it.
 Call the auditor at the end of the phase (and mid-phase when you judge it
 useful or the charter asks).

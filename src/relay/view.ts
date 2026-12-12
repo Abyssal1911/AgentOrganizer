@@ -81,6 +81,8 @@ export interface RelayView {
 /** The owner's settings the relay view applies. */
 export interface RelaySettings {
   limitTokens: number;
+  /** The hard cap: past it a chat hands over, context exemption or not. */
+  capTokens: number;
   noReplyMs: number;
   stepHours: number;
   stepsPerRun: number;
@@ -88,6 +90,8 @@ export interface RelaySettings {
 
 const DEFAULT_ROUNDS = 3;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+/** A plan or report starts with that word after its header; the rounds alert counts only these. */
+const REVIEWED = /^(plan|report)\b/i;
 
 /** Every relay message, with its phase and both ends found on the board. */
 export function relayEntries(board: Board, chats: ChatStats[]): RelayEntry[] {
@@ -172,7 +176,7 @@ export function relayViews(
     }
     const steps = group.columns.developer.map(dev => ({
       title: dev.title,
-      sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled).length,
+      sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled && REVIEWED.test(summary(e.message.text))).length,
     }));
     // The charter's caps win: the chats read the charter, not the settings.
     const caps: Caps = {
@@ -196,7 +200,7 @@ export function relayViews(
       steps,
       alerts: [
         ...(stop ? [{ level: 'stop' as const, text: `${stop} The relay is stopped for you.`, resumable: true }] : []),
-        ...alerts(cards, mine, charter, steps, settings.limitTokens, now),
+        ...alerts(cards, mine, charter, steps, settings, now),
         ...noReplyAlerts(cards, now, settings.noReplyMs),
       ],
       links: links(mine),
@@ -208,7 +212,7 @@ export function relayViews(
   return views;
 }
 
-function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], limitTokens: number, now: number): Alert[] {
+function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], { limitTokens, capTokens }: RelaySettings, now: number): Alert[] {
   const out: Alert[] = [];
   if (entries.length && charter.status !== 'approved') {
     out.push({ level: 'stop', text: `Chats are messaging each other, but the charter is ${charter.status === 'missing' ? 'missing' : 'not marked approved'}.` });
@@ -225,6 +229,9 @@ function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, step
       out.push({ level: 'warn', text: `${c.title} holds a context exemption, but its last message to the director does not say whether it still needs it.` });
     } else if (c.exempt?.statement === 'can hand over') {
       out.push({ level: 'warn', text: `${c.title} says it can hand over; the director should end its context exemption.` });
+    }
+    if (c.exempt && c.contextNow > capTokens) {
+      out.push({ level: 'warn', text: `${c.title} is past the hard cap (${Math.round(c.contextNow / 1000)}k), exemption or not; it should hand over.` });
     } else if (!c.exempt && c.contextNow >= limitTokens) {
       out.push({ level: 'warn', text: `${c.title} is past the size limit (${Math.round(c.contextNow / 1000)}k); it should hand over.` });
     }
