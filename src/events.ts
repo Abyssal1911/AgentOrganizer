@@ -1,5 +1,5 @@
 import { ChatCard, PhaseGroup } from './board';
-import { RELAY_MODEL } from './relay/guard';
+import { isRelayModel } from './relay/guard';
 
 /** Chats quiet for longer than this raise nothing: an abandoned question from last week is not news. */
 const RECENT_MS = 24 * 3600 * 1000;
@@ -31,8 +31,7 @@ export function eventsOf(project: string, c: ChatCard, limitTokens: number, now:
   if (c.inRelay && c.contextNow >= limitTokens) {
     out.push({ key: `handover:${c.id}`, card: c, kind: 'handover', text: `${name} is past the size limit (${Math.round(c.contextNow / 1000)}k) and should hand over.` });
   }
-  // Older transcripts write the model with a dot: claude-opus-5.5.
-  if (c.inRelay && c.model && c.model.replace(/\./g, '-') !== RELAY_MODEL) {
+  if (c.inRelay && c.model && !isRelayModel(c.model)) {
     out.push({ key: `model:${c.id}:${c.model}`, card: c, kind: 'model', text: `${name} ran its last reply on ${c.model}, not Opus 5.5. Set Opus 5.5 in the chat's window.` });
   }
   if (c.wokenWhileWaiting) {

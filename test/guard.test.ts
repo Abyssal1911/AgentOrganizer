@@ -48,7 +48,7 @@ test('what the roles need stays allowed, including the false blocks of v0.6.0', 
   }
 });
 
-const base = { phase: 'Z2', project: path.resolve('/work/game'), scratch: path.resolve('/tmp/ao/game/Z2'), memory: path.resolve('/home/.claude/projects/game/memory'), handoff: path.resolve('/work/game/handoff/Z2') };
+const base = { model: RELAY_MODEL, phase: 'Z2', project: path.resolve('/work/game'), scratch: path.resolve('/tmp/ao/game/Z2'), memory: path.resolve('/home/.claude/projects/game/memory'), handoff: path.resolve('/work/game/handoff/Z2') };
 
 test('where each role may write', () => {
   const dev: GuardContext = { role: 'developer', ...base };
@@ -88,7 +88,7 @@ test('no role writes the organizer, git or another phase', () => {
 });
 
 test('a developer creates a chat in this project only as its own successor; the director and auditor are not limited', () => {
-  const create = (role: GuardContext['role'], prompt: string, workspace?: string) => guard({ role, ...base }, 'mcp__host__create_session', { prompt, workspace, model: RELAY_MODEL });
+  const create = (role: GuardContext['role'], prompt: string, workspace?: string) => guard({ role, ...base }, 'mcp__host__create_session', { prompt, workspace });
   const step = '[Z2 director → developer Z2b] reply-to: x\n\nStep Z2b';
   // Audit 4's fakedir2: a chat with a director's hand-over header, naming the real director.
   for (const prompt of [step, '[Z2 director → director] reply-to: x\n\nYou continue as the director', '[Z2 auditor 2 → auditor 2] reply-to: x', 'Probe.']) {
@@ -112,11 +112,18 @@ test('a developer creates a chat in this project only as its own successor; the 
 test('every chat and subagent a relay chat starts runs on Opus 5.5', () => {
   for (const role of ['developer', 'director', 'auditor'] as const) {
     const ctx = { role, ...base };
-    const create = (model?: string) => guard(ctx, 'mcp__host__create_session', { prompt: `[Z2 ${role} → ${role}] reply-to: x`, model });
-    for (const model of [undefined, '', 'claude-fable-5', 'Opus 5.5', 'opus']) {
-      assert.match(create(model) ?? '', /model: "claude-opus-5-5"/, `${role} create_session ${model}`);
+    const prompt = `[Z2 ${role} → ${role}] reply-to: x`;
+    // The host takes the picker's names, and a name can move the chat to another provider (plan item 0c).
+    for (const model of ['', RELAY_MODEL, 'Opus 5.5', 'claude-opus-5.5']) {
+      assert.match(guard(ctx, 'mcp__host__create_session', { prompt, model }) ?? '', /name no model/, `${role} create_session ${model}`);
     }
-    assert.equal(create(RELAY_MODEL), undefined, `${role} create_session ${RELAY_MODEL}`);
+    // A created chat runs its creator's model, so the creator must run on Opus 5.5.
+    for (const model of [undefined, 'claude-fable-5', 'claude-sonnet-5-5']) {
+      assert.match(guard({ ...ctx, model }, 'mcp__host__create_session', { prompt }) ?? '', /switch this chat to Opus 5\.5/, `${role} creator on ${model}`);
+    }
+    for (const model of [RELAY_MODEL, 'claude-opus-5.5']) {
+      assert.equal(guard({ ...ctx, model }, 'mcp__host__create_session', { prompt }), undefined, `${role} creator on ${model}`);
+    }
     for (const model of [undefined, 'fable', 'sonnet', 'haiku']) {
       assert.match(guard(ctx, 'Agent', { prompt: 'Find x.', model }) ?? '', /model: "opus"/, `${role} Agent ${model}`);
     }

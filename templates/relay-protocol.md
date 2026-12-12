@@ -75,9 +75,11 @@ plan; a hook blocks the rest. `create_session` with:
 - `relationship: "independent"`,
 - `workspace`: the project folder (your working directory),
 - `worktree: false`,
-- `model: "claude-opus-5-5"`. Every relay chat runs on Opus 5.5; left out,
-  a created chat runs your model, whatever the owner set in your window. A
-  hook blocks a `create_session` without it, and an `Agent` call (a
+- **no `model`**. A created chat runs your model. The tool takes the model
+  picker's names, and naming one can move the chat to another provider,
+  where the organizer cannot see it. Every relay chat runs on Opus 5.5: a
+  hook blocks `create_session` while your last reply ran on another model
+  (ask the owner to switch your window to Opus 5.5), and an `Agent` call (a
   subagent) without `model: "opus"`; a fork runs your model and needs none.
   The board warns the owner when a relay chat's reply ran on another model.
 

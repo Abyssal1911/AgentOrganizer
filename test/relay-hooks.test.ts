@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import { detect, phaseOf } from '../src/classify';
 import { handoverPrompt, postToolUse, preToolUse, relayChat, stop } from '../src/relay/hooks';
 import { writeExempt } from '../src/relay/exempt';
-import { RELAY_MODEL } from '../src/relay/guard';
 import { stopFile, writeStop } from '../src/relay/phase';
 import { readCharter } from '../src/relay/view';
 
@@ -110,7 +109,7 @@ test('past the hard cap a chat hands over, exempt or not, told once; then only a
     assert.match(pre('Bash', { command: 'npm test' }) ?? '', /past the hard cap .* must hand over/);
     assert.match(pre('Edit', { file_path: path.join(proj, 'src', 'a.ts') }) ?? '', /must hand over/);
     for (const [tool, input] of [['Write', { file_path: path.join(proj, 'handoff', 'Z2', 'handover-developer-1.md') }], ['Read', {}], ['ToolSearch', {}],
-      ['mcp__host__get_current_session', {}], ['mcp__host__create_session', { prompt: '[Z2 developer Z2a → developer Z2a] reply-to: x', model: RELAY_MODEL }], ['mcp__host__send_message', { message: 'x' }]] as const) {
+      ['mcp__host__get_current_session', {}], ['mcp__host__create_session', { prompt: '[Z2 developer Z2a → developer Z2a] reply-to: x' }], ['mcp__host__send_message', { message: 'x' }]] as const) {
       assert.equal(pre(tool, input), undefined, tool);
     }
     assert.equal(preToolUse({ session_id: 'other', transcript_path: path.join(dir, 'dev.jsonl'), tool_name: 'Bash', tool_input: { command: 'ls' } }, proj, state), undefined);
@@ -378,3 +377,18 @@ test('a stopped relay: the director may not message or create chats, and each ch
 function readFileSync(file: string): string {
   return fs.readFileSync(file, 'utf8');
 }
+
+test('a chat creates chats only while its last reply ran on Opus 5.5, read from its transcript', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const state = path.join(dir, 'state');
+  try {
+    const on = (model: string) => ({ type: 'assistant', message: { id: `m-${model}`, model, stop_reason: 'tool_use', content: [], usage: { input_tokens: 10, output_tokens: 5 } } });
+    const first = user('[Z2 director]\nYou are the director of phase Z2.');
+    const create = (name: string, rows: object[]) => preToolUse({ session_id: name, transcript_path: write(dir, name, [first, ...rows]),
+      tool_name: 'mcp__host__create_session', tool_input: { prompt: '[Z2 director → developer Z2a] reply-to: x' } }, project, state);
+    assert.match(create('fable', [on('claude-opus-5-5'), on('claude-fable-5')]) ?? '', /runs on claude-fable-5/);
+    assert.equal(create('opus', [on('claude-fable-5'), on('claude-opus-5-5'), on('<synthetic>')]), undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

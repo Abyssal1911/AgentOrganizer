@@ -6,7 +6,7 @@ import { AgentRole } from './phase';
 
 export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
-/** The model every relay chat runs on: create_session names it, and the board flags a chat that ran another. */
+/** The model every relay chat runs on, as transcripts name it: a chat creates chats only while on it, and the board flags a chat that ran another. */
 export const RELAY_MODEL = 'claude-opus-5-5';
 /** The same model as the Agent tool names it. */
 export const AGENT_MODEL = 'opus';
@@ -55,6 +55,13 @@ export interface GuardContext {
   memory: string;
   /** The phase's handoff folder, where the director writes the charter and the auditor its reports. */
   handoff: string;
+  /** The model the chat's last reply ran on, read from its transcript for create_session calls only. */
+  model?: string;
+}
+
+/** True for the relay's model; older transcripts write it with a dot: claude-opus-5.5. */
+export function isRelayModel(model: string | undefined): boolean {
+  return model?.replace(/\./g, '-') === RELAY_MODEL;
 }
 
 /**
@@ -66,7 +73,7 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     const git = forbiddenGit(String(input.command ?? ''));
     return git && `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
   }
-  const model = modelBlock(toolName, input);
+  const model = modelBlock(ctx, toolName, input);
   if (model) {
     return model;
   }
@@ -100,14 +107,22 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
 }
 
 /**
- * Blocks a chat or subagent started without naming the relay's model: left
- * out, it runs its parent's model, which the owner may have changed in the
- * chat's window. A fork always runs its parent's model and ignores the argument.
+ * Keeps new chats and subagents on the relay's model. A created chat runs its
+ * creator's model, and create_session takes the model picker's names, where a
+ * name can move the chat to another provider (plan item 0c): so it names none,
+ * and the creator must be on the relay's model. A subagent names its model; a
+ * fork always runs its parent's model and ignores the argument.
  */
-function modelBlock(toolName: string, input: Record<string, unknown>): string | undefined {
-  if (/(^|__)create_session$/.test(toolName) && input.model !== RELAY_MODEL) {
-    return `Blocked by the Agent Organizer: every relay chat runs on Opus 5.5. Create the chat again with model: "${RELAY_MODEL}" `
-      + '(.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
+function modelBlock(ctx: GuardContext, toolName: string, input: Record<string, unknown>): string | undefined {
+  if (/(^|__)create_session$/.test(toolName)) {
+    if (input.model !== undefined) {
+      return 'Blocked by the Agent Organizer: name no model. Naming one can move the chat to another provider, where the organizer cannot see it; '
+        + 'a created chat runs your model (.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
+    }
+    if (!isRelayModel(ctx.model)) {
+      return `Blocked by the Agent Organizer: every relay chat runs on Opus 5.5, but this chat runs on ${ctx.model ?? 'an unknown model'}, `
+        + 'and a chat it creates runs the same. Ask the owner to switch this chat to Opus 5.5 in its window, then create the chat again.';
+    }
   }
   if (toolName === 'Agent' && input.subagent_type !== 'fork' && input.model !== AGENT_MODEL) {
     return `Blocked by the Agent Organizer: every subagent runs on Opus 5.5. Start it again with model: "${AGENT_MODEL}".`;
