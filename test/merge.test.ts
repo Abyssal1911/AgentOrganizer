@@ -120,6 +120,21 @@ test('commits after the proposal are not part of its merge', () => {
   }
 });
 
+test('a branch named like the proposed hash does not redirect the proposal', () => {
+  const { dir, git, head } = repo();
+  try {
+    fs.writeFileSync(path.join(dir, 'late.txt'), 'not proposed');
+    git('add', '.');
+    git('commit', '-qm', 'later work');
+    // Audit 4's hexclone: a branch named like the proposal's short hash, at the later commit.
+    git('branch', head.slice(0, 7), 'HEAD');
+    propose(dir, at(head.slice(0, 7)));
+    assert.deepEqual(mergeProposal(dir)?.plan, { ...planAt(head), commit: head, later: 1 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a clean merge makes a merge commit on the target; the project stays on its branch', () => {
   const { dir, git, head } = repo();
   try {

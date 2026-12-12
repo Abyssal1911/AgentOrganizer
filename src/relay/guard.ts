@@ -1,4 +1,6 @@
 import * as path from 'path';
+import { fileURLToPath } from 'url';
+import { parseHeader } from '../classify';
 import { isInside } from '../paths';
 import { AgentRole } from './phase';
 
@@ -41,6 +43,7 @@ const FORBIDDEN: { sub: string; name?: string; when?: (args: string[]) => boolea
 
 export interface GuardContext {
   role: AgentRole;
+  phase: string;
   project: string;
   /** Where throwaway copies go, outside the project. */
   scratch: string;
@@ -58,6 +61,11 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
   if (SHELL_TOOLS.has(toolName)) {
     const git = forbiddenGit(String(input.command ?? ''));
     return git && `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
+  }
+  if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName) && inProject(ctx.project, input.workspace)
+    && !isSuccessor(String(input.prompt ?? ''), ctx.role, ctx.phase)) {
+    return 'Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project outside this one, named in its approved plan, '
+      + 'or its own successor when it hands over (.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
   }
   if (WRITE_TOOLS.has(toolName)) {
     const target = String(input.file_path ?? input.notebook_path ?? '');
@@ -81,6 +89,25 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     }
   }
   return undefined;
+}
+
+/** True when a prompt hands over to the chat's own successor: its header names the chat's phase, and its role on both sides. */
+export function isSuccessor(prompt: string, role: AgentRole, phase: string): boolean {
+  const header = parseHeader(prompt);
+  return header?.phase === phase && header.from === role && header.to === role;
+}
+
+/** True when a new chat's workspace is the project: none given, a path or file URI inside it, or the project folder's name. */
+function inProject(project: string, workspace: unknown): boolean {
+  const text = String(workspace ?? '').trim();
+  if (!/[\\/:]/.test(text)) {
+    return !text || text.toLowerCase() === path.basename(project).toLowerCase();
+  }
+  try {
+    return isInside(path.resolve(project, text.startsWith('file:') ? fileURLToPath(text) : text), project);
+  } catch {
+    return true;
+  }
 }
 
 /** True for a project file no role writes; the handoff folders of other phases count too. */

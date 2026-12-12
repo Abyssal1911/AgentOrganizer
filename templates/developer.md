@@ -21,7 +21,10 @@ phase rules apply.
    instead of trying more fixes. Reason: the director judges options well,
    guesses badly; and an hour of blind fixes is the most expensive outcome.
    Experiments go in throwaway code in the scratch folder, never in the
-   project before approval. When the step passes the charter's time cap
+   project before approval. A chat you create for a probe goes in a
+   throwaway project outside this one, named in your approved plan; in this
+   project you create only your successor (`relay-protocol.md`).
+   When the step passes the charter's time cap
    (active time, not counting waits for the owner), the organizer tells you;
    stop and report where you are. With a line estimate, count insertions
    (`git diff --stat`, new files included) after each part you build, and

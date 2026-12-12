@@ -39,13 +39,14 @@ export function exemptionLine(text: string): string | undefined {
 export function exemptions(cards: ChatCard[], entries: RelayEntry[]): void {
   const byChat = new Map(cards.flatMap(c => c.vscodeChatId ? [[c.vscodeChatId, c]] : []));
   const byId = new Map(cards.map(c => [c.id, c]));
+  const created = new Set(entries.filter(e => e.message.kind === 'create').map(e => `${e.from.id}>${e.to.id}`));
   for (const card of cards) {
-    const director = card.role === 'developer' ? ownDirector(card, byChat) : undefined;
+    const director = card.role === 'developer' ? ownDirector(card, byChat, created) : undefined;
     let exempt: Exemption | undefined;
     for (const e of entries.filter(e => !e.message.cancelled)) {
       const line = exemptionLine(e.message.text);
       const from = byId.get(e.from.id ?? '');
-      if (e.to.id === card.id && director && from?.role === 'director' && first(from, byChat) === director && (line === 'granted' || line === 'ended')) {
+      if (e.to.id === card.id && director && from?.role === 'director' && first(from, byChat, created) === director && (line === 'granted' || line === 'ended')) {
         exempt = line === 'granted' ? exempt ?? { since: e.message.at } : undefined;
       } else if (exempt && e.from.id === card.id && e.to.role === 'director') {
         exempt.statement = line === 'still needed' || line === 'can hand over' ? line : null;
@@ -56,16 +57,16 @@ export function exemptions(cards: ChatCard[], entries: RelayEntry[]): void {
 }
 
 /** The director that set the developer up, or the developer it took over from, as the first of its line of hand-overs. */
-function ownDirector(dev: ChatCard, byChat: Map<string, ChatCard>): ChatCard | undefined {
-  const director = setter(first(dev, byChat), byChat);
-  return director?.role === 'director' ? first(director, byChat) : undefined;
+function ownDirector(dev: ChatCard, byChat: Map<string, ChatCard>, created: Set<string>): ChatCard | undefined {
+  const director = setter(first(dev, byChat, created), byChat);
+  return director?.role === 'director' ? first(director, byChat, created) : undefined;
 }
 
-/** The first chat of the card's line of hand-overs: each was set up by a chat of the same role. */
-function first(card: ChatCard, byChat: Map<string, ChatCard>): ChatCard {
+/** The first chat of the card's line of hand-overs: each was set up, and created, by a chat of the same role ("from>to" in `created`). */
+function first(card: ChatCard, byChat: Map<string, ChatCard>, created: Set<string>): ChatCard {
   const line = new Set([card]);
   let head = card;
-  for (let up = setter(head, byChat); up?.role === card.role && !line.has(up); up = setter(head, byChat)) {
+  for (let up = setter(head, byChat); up?.role === card.role && created.has(`${up.id}>${head.id}`) && !line.has(up); up = setter(head, byChat)) {
     line.add(up);
     head = up;
   }

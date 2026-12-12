@@ -130,21 +130,24 @@ function checkProposal(project: string, text: string): Omit<MergePlan, 'later' |
   if (!message.trim() || message.length > MESSAGE_MAX || /[\x00-\x1f\x7f]/.test(message)) {
     return `the message must be one line of at most ${MESSAGE_MAX} characters.`;
   }
-  return checkCommit(project, branch, commit) ?? { branch, target, commit: git(project, 'rev-parse', `${commit}^{commit}`).out, message };
+  const full = checkCommit(project, branch, commit);
+  return full.refused ?? { branch, target, commit: full.id, message };
 }
 
-/** Why the proposed commit is refused: not a hash, not in the project, or not on the branch. */
-function checkCommit(project: string, branch: string, commit: string): string | undefined {
+/** The proposed commit's full id, or why it is refused: not a hash, not in the project, or not on the branch. */
+function checkCommit(project: string, branch: string, commit: string): { id: string; refused?: undefined } | { refused: string } {
   if (!/^[0-9a-f]{7,40}$/i.test(commit)) {
-    return `"${commit}" is not a commit hash.`;
+    return { refused: `"${commit}" is not a commit hash.` };
   }
-  if (git(project, 'rev-parse', '--verify', '--quiet', `${commit}^{commit}`).code !== 0) {
-    return `there is no commit ${commit} in this project.`;
+  // Objects only, never refs: a branch named like the hash does not redirect the proposal.
+  const ids = git(project, 'rev-parse', `--disambiguate=${commit}`).out.split('\n').filter(id => git(project, 'cat-file', '-t', id).out === 'commit');
+  if (ids.length !== 1) {
+    return { refused: `there is no commit ${commit} in this project.` };
   }
-  if (git(project, 'merge-base', '--is-ancestor', commit, `refs/heads/${branch}`).code !== 0) {
-    return `commit ${commit} is not on ${branch}.`;
+  if (git(project, 'merge-base', '--is-ancestor', ids[0], `refs/heads/${branch}`).code !== 0) {
+    return { refused: `commit ${commit} is not on ${branch}.` };
   }
-  return undefined;
+  return { id: ids[0] };
 }
 
 /** Uncommitted files, when the proposed branch is the one checked out; the handoff folder does not count. */

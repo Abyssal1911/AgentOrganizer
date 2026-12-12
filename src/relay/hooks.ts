@@ -9,7 +9,7 @@ import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
 import { changedFiles, snapshot, Snapshot } from './changes';
 import { exemptionLine, readExempt, SIZE_STEP } from './exempt';
-import { guard, GuardContext, isProtected, SHELL_TOOLS, WRITE_TOOLS } from './guard';
+import { guard, GuardContext, isProtected, isSuccessor, SHELL_TOOLS, WRITE_TOOLS } from './guard';
 import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
 
 /**
@@ -120,6 +120,7 @@ export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat |
 function guardContext(chat: RelayChat, input: HookInput, project: string): GuardContext {
   return {
     role: chat.role,
+    phase: chat.phase,
     project,
     scratch: scratchDir(project, phaseFolder(chat.phase)),
     memory: path.join(path.dirname(input.transcript_path), 'memory'),
@@ -266,6 +267,10 @@ export function stop(input: HookInput, limitTokens: number, project: string, sta
   const size = log.stats.contextNow;
   const capped = size > capTokens;
   const marker = capped ? capMarker(input, stateDir) : path.join(stateDir, `told-${input.session_id.replace(/[^\w-]/g, '_')}`);
+  if (!capped) {
+    // Back under the cap (summarised, say): the block lifts, and past the cap again the chat is told again.
+    fs.rmSync(capMarker(input, stateDir), { force: true });
+  }
   if (!capped && readExempt(project, chat.phase)[input.session_id]) {
     // Told again once the director ends the exemption.
     fs.rmSync(marker, { force: true });
@@ -276,9 +281,9 @@ export function stop(input: HookInput, limitTokens: number, project: string, sta
   }
   fs.mkdirSync(stateDir, { recursive: true });
   fs.writeFileSync(marker, '');
-  // A turn that created its successor has handed over already.
+  // A turn that created its own successor has handed over already; any other chat it created does not count.
   const turn = log.stats.busy.at(-1)?.from ?? 0;
-  return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn) ? undefined : handoverPrompt(true, size, capped ? capTokens : limitTokens, capped);
+  return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn && isSuccessor(m.text, chat.role, chat.phase)) ? undefined : handoverPrompt(true, size, capped ? capTokens : limitTokens, capped);
 }
 
 /** Written when a chat is told it is past the hard cap; from then on only a hand-over goes through. */

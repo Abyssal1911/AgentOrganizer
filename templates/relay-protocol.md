@@ -67,7 +67,9 @@ failed call.
 
 ## Creating a chat
 The director creates every chat; any chat creates its own successor when it
-hands over. `create_session` with:
+hands over. A developer creates no other chat in this project: for a probe it
+may create one in a throwaway project outside it, named in its approved
+plan; a hook blocks the rest. `create_session` with:
 - `title`: `<phase> developer: <step>` (or `<phase> auditor <n>`; a
   successor takes its chat's title plus " (2)", " (3)" and so on),
 - `relationship: "independent"`,
@@ -122,7 +124,9 @@ neither, so add it and send again. The director ends it with
 `Context exemption: ended`; past the limit, you then hand over as above.
 **The hard cap** (500,000 tokens, unless the owner's setting says otherwise)
 holds for every chat, exempt or not: past it a hook tells you once to hand
-over, and then blocks every call a hand-over does not need.
+over, and then blocks every call a hand-over does not need, until a turn
+ends with the chat back under the cap (after Claude Code summarised it, for
+example); past it again, it is told again.
 Hand over before the model's context window fills: Claude Code then
 summarises the chat on its own (measured near 967k tokens on 1M-token
 models, down to about 20k), and the context the exemption kept is lost. On

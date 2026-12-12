@@ -21,6 +21,12 @@ function entry(from: ChatCard, to: ChatCard, at: number, text: string, cancelled
   };
 }
 
+/** The chat `from` created `to`, as its transcript shows. */
+const created = (from: ChatCard, to: ChatCard): RelayEntry => {
+  const e = entry(from, to, t0 - 1, '');
+  return { ...e, message: { ...e.message, kind: 'create' } };
+};
+
 test("only the director's message grants or ends a developer's exemption", () => {
   const dir = card('dir', 'director');
   const dev = card('dev', 'developer', 'dir');
@@ -74,9 +80,16 @@ test("a grant counts only from the developer's own director, along both lines of
   const grant = 'Context exemption: granted';
   exemptions(cards, [entry(fake, dev, t0, grant), entry(fake2, dev, t0, grant), entry(fake, dev2, t0, grant), entry(dir, lost, t0, grant)]);
   assert.deepEqual(cards.map(c => c.exempt), cards.map(() => undefined), 'no grant from a chat the developer set up, or to a developer with no director');
-  exemptions(cards, [entry(dir2, dev, t0, grant), entry(dir, dev2, t0 + 1, grant)]);
+  const lines = [created(dir, dir2), created(dev, dev2)];
+  exemptions(cards, [...lines, entry(dir2, dev, t0, grant), entry(dir, dev2, t0 + 1, grant)]);
   assert.deepEqual(dev.exempt, { since: t0 }, "the director's successor grants");
   assert.deepEqual(dev2.exempt, { since: t0 + 1 }, "the developer's successor keeps its director");
+  // Audit 4's fakedir2: the developer created a chat with a director's hand-over header naming its director.
+  const forged = card('forged', 'director', 'dir');
+  exemptions([...cards, forged], [...lines, created(dev, forged), entry(forged, dev, t0, grant)]);
+  assert.equal(dev.exempt, undefined, 'no grant from a successor its director did not create');
+  exemptions(cards, [entry(dir2, dev, t0, grant)]);
+  assert.equal(dev.exempt, undefined, 'a hand-over counts only when the earlier chat created the later one');
 });
 
 test('the exemption file holds the exempt chats of a phase, and is written only when it changes', () => {
