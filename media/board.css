@@ -108,6 +108,14 @@ body {
   text-overflow: ellipsis;
 }
 
+/* The chat's task: two lines at most. */
+.task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;

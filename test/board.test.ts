@@ -58,3 +58,61 @@ test('an auditor\'s number is not a step of the phase', () => {
   assert.deepEqual(board.phases[0].columns.auditor.map(c => c.id), ['aud']);
   assert.deepEqual(board.phases[0].steps, ['Z2a']);
 });
+
+test('a card\'s title: the owner\'s, else role, phase and step, else VS Code\'s, never blank', () => {
+  const vs = (title: string, titleSource: string) => ({ title, titleSource, archived: false });
+  const board = buildBoard([
+    chat('renamed', '[A2 director → developer A2f] reply-to: x', 1, 2),
+    chat('auto', '[A2 director → developer A2e] reply-to: x', 1, 2),
+    chat('predecessor', '[A2 director → developer] reply-to: x\nYou are the developer of step A2c.', 0, 1),
+    chat('successor', '[A2 developer A2c → developer A2c] reply-to: x', 1, 2),
+    chat('old', '[A2 director → developer] reply-to: x\nYou are the developer of step A2a.', 1, 2),
+    chat('aud', '[A2 director → auditor 2] reply-to: x', 1, 2),
+    chat('dir', '[A2 director] Planning.', 1, 2),
+    chat('u1dev', 'Step U1d: long routes', 3, 9),
+    chat('u1dir', 'You are the director/advisor', 3, 8),
+    chat('bare', '', 1, 2),
+    chat('other', 'Install godot', 1, 2),
+  ], new Map([
+    ['renamed', vs('My dev chat', 'user')],
+    ['auto', vs('Long routes on big maps', 'auto')],
+    ['old', vs('A2 developer: A2a', 'agent')],
+    ['predecessor', vs('A2 developer: A2c', 'agent')],
+    ['successor', vs('A2 developer: A2c (2)', 'agent')],
+    ['u1dir', vs('ZombieRTS2 development update', 'auto')],
+    ['other', vs('Install Godot and set up Git repo', 'auto')],
+  ]), {});
+  const cards = [...board.unsorted, ...board.phases.flatMap(p => Object.values(p.columns).flat())];
+  const title = (id: string) => cards.find(c => c.id === id)!;
+  assert.deepEqual(['renamed', 'auto', 'successor', 'old', 'aud', 'dir', 'u1dev', 'u1dir', 'bare', 'other'].map(id => title(id).title), [
+    'My dev chat', 'A2 developer: A2e', 'A2 developer: A2c (2)', 'A2 developer: A2a', 'A2 auditor 2', 'A2 director',
+    'U1 developer: U1d', 'U1 director', 'bare', 'Install Godot and set up Git repo',
+  ]);
+  // VS Code's own title, for matching a card to the chat list, only where it differs.
+  assert.deepEqual(['auto', 'u1dir', 'renamed', 'old'].map(id => title(id).vscodeTitle),
+    ['Long routes on big maps', 'ZombieRTS2 development update', undefined, undefined]);
+  assert.ok(cards.every(c => c.title && !c.title.includes('undefined')));
+  for (const phase of board.phases) {
+    const shown = Object.values(phase.columns).flat().map(c => c.title);
+    assert.equal(new Set(shown).size, shown.length, shown.join());
+  }
+});
+
+test('cards of one phase with the same title are numbered by their first message, steadily', () => {
+  const directors = [3, 1, 2].map(n => chat(`d${n}`, 'You are the director/advisor for ZombieRTS2.', n, n + 0.5));
+  const titles = (extra: ReturnType<typeof chat>[], archived: string[]) => {
+    const vs = new Map(archived.map(id => [id, { title: 'x', titleSource: 'auto', archived: true }]));
+    const board = buildBoard([chat('dev', 'Step U1d: long routes', 0, 9), ...directors, ...extra], vs, {});
+    return Object.fromEntries(board.phases[0].columns.director.map(c => [c.id, c.title]));
+  };
+  const before = titles([], []);
+  assert.deepEqual(before, { d1: 'U1 director', d2: 'U1 director (2)', d3: 'U1 director (3)' });
+  // A later chat comes last; an archived one keeps its number and everyone else's.
+  assert.deepEqual(titles([chat('d4', 'You are the director/advisor.', 5, 6)], ['d1']), { ...before, d4: 'U1 director (4)' });
+});
+
+test('a step equal to its phase is no step, in a relay or not', () => {
+  const board = buildBoard([chat('u1', 'We are starting step U1 of ZombieRTS2: vehicle driving.', 1, 2)],
+    new Map([['u1', { title: 'Vehicle driving implementation', titleSource: 'auto', archived: false }]]), {});
+  assert.equal(board.phases[0].columns.developer[0].title, 'Vehicle driving implementation');
+});

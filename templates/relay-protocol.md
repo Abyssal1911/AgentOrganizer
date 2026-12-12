@@ -6,7 +6,8 @@ and the Agent Organizer panel, and can open, steer or stop any chat.
 
 ## A run
 After planning, the relay runs on its own through up to the charter's steps
-per run (default 3), one fresh developer chat per step; then the director
+per run (default 3; quick steps do not count), one fresh developer chat per
+step; then the director
 stops for the owner. Owner checks wait until then unless the charter marks
 one "stop here". Throwaway copies and probes go in the scratch folder,
 `agent-organizer/<project folder>/<phase>/` in the system's temp folder
@@ -26,7 +27,9 @@ Every chat enters the Agent Organizer, under its phase, by a tag: the
 director by its check-in line `[<phase> director]` at the start of a reply
 once the phase is named; every other chat by the header of the first
 message it receives. Until then the chat sits under "Unsorted", and the
-phase's hooks do not apply to it.
+phase's hooks do not apply to it. Claude Code may label a hook's notice
+"hook blocking error" after the call went through: it is information, not a
+failed call.
 
 ## Every message
 - **First line, the header:**
@@ -39,7 +42,13 @@ phase's hooks do not apply to it.
   organizer places chats on its board, shows each card's step and mirrors
   every message into `handoff/<phase>/` from this line, so keep it exact. A
   later message whose header carries a new code, or a prompt starting
-  "Step <code>:", moves that chat's card to the new step.
+  "Step <code>:", moves that chat's card to the new step. A quick step's
+  code ends in "-quick" (`Z2c-quick`, phase rule 1). A step that turns quick,
+  or back, keeps its chat, card and clock; a new quick step ("Step
+  Z2d-quick:") takes a fresh chat, like any step.
+- **A plan or a report** starts, on the line after the header, with the
+  word "Plan" or "Report" ("Plan for Z2a", "Report, round 2"); no other
+  message starts so. The organizer counts review rounds by it.
 - **Send** with `send_message`: `session` is the other chat's link,
   `delivery: "queue"`. Never `steer`; steering is the owner's.
 - **Then end your turn.** The reply arrives as your next message. Do not poll
@@ -58,7 +67,9 @@ phase's hooks do not apply to it.
 
 ## Creating a chat
 The director creates every chat; any chat creates its own successor when it
-hands over. `create_session` with:
+hands over. A developer creates no other chat in this project: for a probe it
+may create one in a throwaway project outside it, named in its approved
+plan; a hook blocks the rest. `create_session` with:
 - `title`: `<phase> developer: <step>` (or `<phase> auditor <n>`; a
   successor takes its chat's title plus " (2)", " (3)" and so on),
 - `relationship: "independent"`,
@@ -99,3 +110,25 @@ When your chat grows past the size limit, a hook tells you to hand over:
    <role>; read the charter and <handover file> first".
 3. Tell every chat you talk to the new link, with the usual header.
 4. End your turn and send nothing more.
+
+**A context exemption.** A developer whose task is very complex, and needs
+the context it has built up, may ask the director to work past the limit.
+The director grants it with the line `Context exemption: granted`, alone on
+a line of its own message; only that counts, and only from the director that
+set you up (the chat in your first message's reply-to link) or its
+successor. The hook then does not tell you to hand over; it tells you and
+the director your size at each new 100k. Put one line, alone, in each
+message to the director: `Context exemption: still needed` or
+`Context exemption: can hand over`; a hook blocks a message that has
+neither, so add it and send again. The director ends it with
+`Context exemption: ended`; past the limit, you then hand over as above.
+**The hard cap** (500,000 tokens, unless the owner's setting says otherwise)
+holds for every chat, exempt or not: past it a hook tells you once to hand
+over, and then blocks every call a hand-over does not need, until a turn
+ends with the chat back under the cap (after Claude Code summarised it, for
+example); past it again, it is told again.
+Hand over before the model's context window fills: Claude Code then
+summarises the chat on its own (measured near 967k tokens on 1M-token
+models, down to about 20k), and the context the exemption kept is lost. On
+models with a 200k-token window an exemption does not help: they summarise
+before 200k.

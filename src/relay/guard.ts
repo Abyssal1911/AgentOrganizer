@@ -1,12 +1,16 @@
 import * as path from 'path';
+import { fileURLToPath } from 'url';
+import { parseHeader } from '../classify';
 import { isInside } from '../paths';
 import { AgentRole } from './phase';
 
-const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /** Project paths no role writes: the organizer's hooks and texts, and git's own files. */
 const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.git(\/|$)/];
+/** The organizer's state in the scratch folder, which the hooks read: the relay stop, the context exemptions. */
+const STATE_FILE = /^relay-[\w-]*\.json$/i;
 
 /** Words that run the command after them: VAR=x, env, sudo, xargs, and shell keywords. */
 const PREFIXES = new Set(['env', 'command', 'builtin', 'exec', 'nohup', 'sudo', 'xargs', 'time', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!']);
@@ -39,6 +43,7 @@ const FORBIDDEN: { sub: string; name?: string; when?: (args: string[]) => boolea
 
 export interface GuardContext {
   role: AgentRole;
+  phase: string;
   project: string;
   /** Where throwaway copies go, outside the project. */
   scratch: string;
@@ -57,6 +62,11 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     const git = forbiddenGit(String(input.command ?? ''));
     return git && `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
   }
+  if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName) && inProject(ctx.project, input.workspace)
+    && !isSuccessor(String(input.prompt ?? ''), ctx.role, ctx.phase)) {
+    return 'Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project outside this one, named in its approved plan, '
+      + 'or its own successor when it hands over (.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
+  }
   if (WRITE_TOOLS.has(toolName)) {
     const target = String(input.file_path ?? input.notebook_path ?? '');
     if (!target) {
@@ -71,11 +81,33 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
         ? undefined
         : `Blocked by the Agent Organizer: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
     }
+    if (STATE_FILE.test(path.relative(ctx.scratch, file))) {
+      return `Blocked by the Agent Organizer: no role writes ${path.basename(file)}, the organizer's state.`;
+    }
     if (!isInside(file, ctx.scratch) && !isInside(file, ctx.memory)) {
       return `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
     }
   }
   return undefined;
+}
+
+/** True when a prompt hands over to the chat's own successor: its header names the chat's phase, and its role on both sides. */
+export function isSuccessor(prompt: string, role: AgentRole, phase: string): boolean {
+  const header = parseHeader(prompt);
+  return header?.phase === phase && header.from === role && header.to === role;
+}
+
+/** True when a new chat's workspace is the project: none given, a path or file URI inside it, or the project folder's name. */
+function inProject(project: string, workspace: unknown): boolean {
+  const text = String(workspace ?? '').trim();
+  if (!/[\\/:]/.test(text)) {
+    return !text || text.toLowerCase() === path.basename(project).toLowerCase();
+  }
+  try {
+    return isInside(path.resolve(project, text.startsWith('file:') ? fileURLToPath(text) : text), project);
+  } catch {
+    return true;
+  }
 }
 
 /** True for a project file no role writes; the handoff folders of other phases count too. */

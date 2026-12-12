@@ -69,8 +69,9 @@ async function installHooks(project: string): Promise<string> {
       return `Hooks not installed: ${SETTINGS} is not valid JSON. Fix it and run the setup again.`;
     }
   }
-  const limit = vscode.workspace.getConfiguration('agentOrganizer').get<number>('limitTokens', 250000);
-  const commands = hookCommands(project, limit);
+  const config = vscode.workspace.getConfiguration('agentOrganizer');
+  const limit = config.get<number>('limitTokens', 250000);
+  const commands = hookCommands(project, limit, config.get<number>('exemptCapTokens', 500000));
   const next = withHooks(current, commands);
   if (JSON.stringify(next) === JSON.stringify(current)) {
     return 'Hooks: already installed.';
@@ -81,7 +82,7 @@ async function installHooks(project: string): Promise<string> {
       modal: true,
       detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, pull, merge, rebase, clean, reset --hard, branch deletion, checkout -- . and restore ., edits of the organizer, git's files and other phases' handoff, and project edits by the director or auditor; while the relay is stopped for you (a time or cost cap), the director's messages to other chats.\n\n`
         + `After every tool call (${commands.post}):\ntells a relay chat what its shell call changed that its role may not change, and, once, that the relay is stopped for you.\n\n`
-        + `When a chat stops (${commands.stop}):\ntells a relay chat past ${Math.round(limit / 1000)}k tokens, once, to hand over.\n\n`
+        + `When a chat stops (${commands.stop}):\ntells a relay chat past ${Math.round(limit / 1000)}k tokens, once, to hand over, and again past the hard cap, context exemption or not.\n\n`
         + 'Your other chats and the rest of the file are left as they are.',
     },
     'Install',

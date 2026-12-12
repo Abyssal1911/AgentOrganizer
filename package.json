@@ -2,7 +2,7 @@
   "name": "agent-organizer",
   "displayName": "Agent Organizer",
   "description": "Groups director, developer and auditor chats by phase, shows each chat's token use and status, and sets projects up for phase relays between VS Code chats.",
-  "version": "0.7.0",
+  "version": "0.8.2",
   "publisher": "abyssal1911",
   "private": true,
   "license": "UNLICENSED",
@@ -75,6 +75,11 @@
           "type": "number",
           "default": 250000,
           "description": "Chat size in tokens at which a chat turns red. Relay chats past it are told to hand over to a fresh chat."
+        },
+        "agentOrganizer.exemptCapTokens": {
+          "type": "number",
+          "default": 500000,
+          "description": "Hard cap on a relay chat's size in tokens: past it the chat is told to hand over, even with a context exemption, and may then only hand over."
         },
         "agentOrganizer.noReplyMinutes": {
           "type": "number",

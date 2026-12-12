@@ -1,8 +1,11 @@
-import { detect, phaseOf, Role } from './classify';
+import { detect, parseHeader, phaseOf, Role } from './classify';
+import { chatIdOf } from './relay/messages';
 import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
+import type { Exemption } from './relay/exempt';
 import type { RelayView } from './relay/view';
 import { Changes, ChatStats } from './transcripts';
+import { clip, Task } from './task';
 
 export interface Override {
   role?: Role;
@@ -12,6 +15,10 @@ export interface Override {
 export interface ChatCard {
   id: string;
   title: string;
+  /** VS Code's own title for the chat, where the card shows another: it finds the chat in VS Code's list. */
+  vscodeTitle?: string;
+  /** What the chat was asked to do: its latest step prompt's, else its first message's; a relay director's is the phase goal. */
+  task?: Task;
   role: Role;
   /** The step the chat works on now: the latest step prompt, else its first message's. */
   step?: string;
@@ -29,12 +36,16 @@ export interface ChatCard {
   wokenWhileWaiting: number;
   /** A relay message to this chat is unanswered, and the chat ended its turn: since when, and from whom. */
   awaitingReply?: { since: number; from: string };
+  /** The director let this developer work past the hand-over limit. */
+  exempt?: Exemption;
   /** Mid-turn: working, or a tool waits for approval. */
   turnOpen: boolean;
   /** The chat's turns: the step clock counts the time some chat of the phase is busy. */
   busy: ChatStats['busy'];
   /** Set when the chat lives in VS Code's chat window. */
   vscodeChatId?: string;
+  /** The chat that set this one up: the VS Code chat id in its first message's reply-to link. */
+  replyTo?: string;
   model?: string;
   firstAt?: number;
   lastAt?: number;
@@ -74,6 +85,7 @@ export function buildBoard(
 ): Board {
   const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id]));
   guessPhases(cards);
+  nameCards(cards, titles);
 
   const phases = new Map<string, PhaseGroup>();
   const unsorted: ChatCard[] = [];
@@ -117,7 +129,8 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
   const role = o?.role ?? found.role;
   return {
     id: s.id,
-    title: vs?.title ?? firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
+    title: firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
+    task: s.task,
     role,
     step: s.stepStarts.at(-1)?.step ?? found.step,
     stepStarts: s.stepStarts,
@@ -131,6 +144,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     turnOpen: s.turnOpen,
     busy: s.busy,
     vscodeChatId: vs?.chatId,
+    replyTo: chatIdOf(parseHeader(s.firstPrompt)?.replyTo),
     model: s.model,
     firstAt: s.firstAt,
     lastAt: s.lastAt,
@@ -166,9 +180,43 @@ function guessPhases(cards: ChatCard[]): void {
   }
 }
 
+/**
+ * The owner's own title wins; else role, phase and step; else VS Code's title;
+ * else role and phase; else the first line toCard set. Cards of one phase that
+ * would show the same title (successive directors, a successor) are told apart
+ * by their first message: " (2)", " (3)". A new chat comes last, and an
+ * archived one keeps its place, so the numbers hold.
+ */
+function nameCards(cards: ChatCard[], titles: Map<string, VsCodeChat>): void {
+  const seen = new Map<string, number>();
+  for (const card of [...cards].sort((a, b) => byStart(a, b) || a.id.localeCompare(b.id))) {
+    const vs = titles.get(card.id);
+    const role = card.phase && card.role !== 'other' ? `${card.phase} ${card.role}` : undefined;
+    if (vs?.title && vs.titleSource !== 'auto' && vs.titleSource !== 'agent') {
+      card.title = vs.title;
+    } else {
+      const title = derivedTitle(card, role) ?? vs?.title ?? role ?? card.title;
+      const twin = role ? (seen.get(`${card.phase}\n${title}`) ?? 0) + 1 : 1;
+      seen.set(`${card.phase}\n${title}`, twin);
+      card.title = title + (twin > 1 ? ` (${twin})` : '');
+    }
+    if (vs?.title && vs.title !== card.title) {
+      card.vscodeTitle = vs.title;
+    }
+  }
+}
+
+/** Role, phase and step: "A2 developer: A2f", "A2 auditor 2", "A2 director". */
+function derivedTitle(card: ChatCard, role: string | undefined): string | undefined {
+  // A step equal to the phase (an old relay header, "We are starting step U1") names no step.
+  const step = card.role === 'auditor' ? card.step?.match(/^\d+$/)?.[0]
+    : card.role === 'developer' && card.step !== card.phase ? card.step : undefined;
+  return card.role === 'director' ? role : role && step && `${role}${card.role === 'developer' ? ':' : ''} ${step}`;
+}
+
 function firstLine(text: string): string | undefined {
   const line = text.split('\n').find(l => l.trim())?.trim();
-  return line && line.length > 60 ? line.slice(0, 57) + '...' : line;
+  return line && clip(line, 60);
 }
 
 function byStart(a: ChatCard, b: ChatCard): number {

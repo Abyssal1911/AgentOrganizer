@@ -1,9 +1,10 @@
 import { editOf, FileEdit } from './edits';
 import { JsonlTail } from './jsonl';
 import { costOf, Usage, zeroUsage } from './pricing';
-import { promptStep } from './classify';
+import { parseHeader, promptStep, stepBase } from './classify';
 import { RelayLog, RelayMessage } from './relay/messages';
 import { TurnState } from './turns';
+import { Task, taskOf } from './task';
 
 /** Lines changed by the chat's own edit tools in files inside its project. */
 export interface Changes {
@@ -49,6 +50,7 @@ export interface ChatStats {
   checkIn: string;
   /** Each prompt that opened a new step ("Step X:", or a relay header with a new code), oldest first. */
   stepStarts: { step: string; at: number }[];
+  task?: Task;
   /** The chat's turns, oldest first; the open turn has no end yet. */
   busy: { from: number; to?: number }[];
 }
@@ -119,6 +121,7 @@ export class ChatLog {
       const prompt = promptText(r.message?.content);
       if (prompt && !this.stats.firstPrompt) {
         this.stats.firstPrompt = prompt;
+        this.stats.task = taskOf(prompt);
       }
       this.stepStart(prompt, at);
       const edit = r.toolUseResult && typeof r.cwd === 'string' ? editOf(r.toolUseResult, r.cwd) : undefined;
@@ -142,6 +145,12 @@ export class ChatLog {
     const step = prompt ? promptStep(prompt) : undefined;
     if (step && !Number.isNaN(at) && step !== this.stats.stepStarts.at(-1)?.step) {
       this.stats.stepStarts.push({ step, at });
+      // A director's steps come from its developers' messages; its task stays its own.
+      // A step that turns quick, or back, is the same task.
+      const before = this.stats.stepStarts.at(-2)?.step;
+      if (parseHeader(prompt)?.to !== 'director' && (!before || stepBase(before) !== stepBase(step))) {
+        this.stats.task = taskOf(prompt) ?? this.stats.task;
+      }
     }
   }
 
@@ -189,7 +198,7 @@ export class ChatLog {
     this.fileEdits.clear();
     this.relay = new RelayLog(this.stats.id);
     this.turn = new TurnState();
-    Object.assign(this.stats, { firstPrompt: '', stepStarts: [], firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
+    Object.assign(this.stats, { firstPrompt: '', task: undefined, stepStarts: [], firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
   }
 
   private summarize(): void {

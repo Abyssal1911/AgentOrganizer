@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { detect, phaseOf } from '../src/classify';
 import { handoverPrompt, postToolUse, preToolUse, relayChat, stop } from '../src/relay/hooks';
+import { writeExempt } from '../src/relay/exempt';
 import { stopFile, writeStop } from '../src/relay/phase';
 import { readCharter } from '../src/relay/view';
 
@@ -76,14 +77,148 @@ test('a relay chat past the limit is told once to hand over', () => {
     const owner = transcript(dir, 'owner', 'Install godot', 260000);
     const input = (file: string, session: string) => ({ session_id: session, transcript_path: file });
 
-    assert.equal(stop(input(big, 'big'), 250000, state), handoverPrompt(true, 260000, 250000));
+    assert.equal(stop(input(big, 'big'), 250000, project, state), handoverPrompt(true, 260000, 250000));
     assert.match(handoverPrompt(true, 260000, 250000), /260k tokens, past the 250k limit\. Hand over now/);
-    assert.equal(stop(input(big, 'big'), 250000, state), undefined);
-    assert.equal(stop({ ...input(big, 'big2'), stop_hook_active: true }, 250000, state), undefined);
-    assert.equal(stop(input(small, 'small'), 250000, state), undefined);
-    assert.equal(stop(input(owner, 'owner'), 250000, state), undefined);
+    assert.equal(stop(input(big, 'big'), 250000, project, state), undefined);
+    assert.equal(stop({ ...input(big, 'big2'), stop_hook_active: true }, 250000, project, state), undefined);
+    assert.equal(stop(input(small, 'small'), 250000, project, state), undefined);
+    assert.equal(stop(input(owner, 'owner'), 250000, project, state), undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('past the hard cap a chat hands over, exempt or not, told once; then only a hand-over goes through', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const proj = path.join(dir, path.basename(dir));
+  try {
+    const state = path.join(dir, 'state');
+    const call = (session: string, size: number) =>
+      stop({ session_id: session, transcript_path: transcript(dir, session, '[Z2 director → developer Z2a] reply-to: x\nStep Z2a', size) }, 250000, proj, state, 500000);
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 dev', step: 4 } });
+    assert.equal(call('dev', 490000), undefined, 'exempt, under the cap');
+    assert.equal(call('dev', 510000), handoverPrompt(true, 510000, 500000, true));
+    assert.match(handoverPrompt(true, 510000, 500000, true), /510k tokens, past the 500k hard cap, which holds with a context exemption too\. Hand over now/);
+    assert.equal(call('dev', 520000), undefined, 'told once');
+    // Told at the limit, and again at the cap.
+    assert.match(call('plain', 260000) ?? '', /past the 250k limit/);
+    assert.match(call('plain', 510000) ?? '', /past the 500k hard cap/);
+
+    const pre = (tool_name: string, tool_input: Record<string, unknown> = {}) =>
+      preToolUse({ session_id: 'dev', transcript_path: path.join(dir, 'dev.jsonl'), tool_name, tool_input }, proj, state);
+    assert.match(pre('Bash', { command: 'npm test' }) ?? '', /past the hard cap .* must hand over/);
+    assert.match(pre('Edit', { file_path: path.join(proj, 'src', 'a.ts') }) ?? '', /must hand over/);
+    for (const [tool, input] of [['Write', { file_path: path.join(proj, 'handoff', 'Z2', 'handover-developer-1.md') }], ['Read', {}], ['ToolSearch', {}],
+      ['mcp__host__get_current_session', {}], ['mcp__host__create_session', { prompt: '[Z2 developer Z2a → developer Z2a] reply-to: x' }], ['mcp__host__send_message', { message: 'x' }]] as const) {
+      assert.equal(pre(tool, input), undefined, tool);
+    }
+    assert.equal(preToolUse({ session_id: 'other', transcript_path: path.join(dir, 'dev.jsonl'), tool_name: 'Bash', tool_input: { command: 'ls' } }, proj, state), undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'agent-organizer', path.basename(dir)), { recursive: true, force: true });
+  }
+});
+
+test('only a turn that created its own successor is not told to hand over; any other chat it created does not count', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  try {
+    const state = path.join(dir, 'state');
+    const at = (s: number) => ({ timestamp: new Date(Date.UTC(2026, 11, 11, 12, 0, s)).toISOString() });
+    const created = (name: string, first: string, prompt: string, size: number) => write(dir, name, [
+      { ...at(0), ...user(first) },
+      { ...at(2), type: 'assistant', message: { id: 'm1', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'mcp__host__create_session', input: { prompt } }] } },
+      { ...at(3), ...user([{ type: 'tool_result', tool_use_id: 't1', content: '{}' }]) },
+      { ...at(4), ...reply('Done.', size) },
+    ]);
+    const call = (name: string, first: string, prompt: string, size: number) =>
+      stop({ session_id: name, transcript_path: created(name, first, prompt, size) }, 250000, project, state, 500000);
+    for (const [role, first, successor] of [
+      ['director', '[Z2 director]\nYou are the director', '[Z2 director → director] reply-to: x'],
+      ['developer', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a', '[Z2 developer Z2a → developer Z2a] reply-to: x'],
+      ['auditor', '[Z2 director → auditor 2] reply-to: x\nAudit 2', '[Z2 auditor 2 → auditor 2] reply-to: x'],
+    ]) {
+      assert.equal(call(role, first, successor, 510000), undefined, `${role}'s successor`);
+      assert.match(preToolUse({ session_id: role, transcript_path: path.join(dir, `${role}.jsonl`), tool_name: 'Bash', tool_input: {} }, project, state) ?? '', /must hand over/, `${role}: it counts as told`);
+    }
+    // Audit 4's cap.js: the director's crossing turn created the next step's chat, an auditor or a probe.
+    const director = '[Z2 director]\nYou are the director';
+    assert.match(call('d1', director, '[Z2 director → developer Z2b] reply-to: x\n\nStep Z2b: ...', 260000) ?? '', /past the 250k limit\. Hand over now/);
+    assert.match(call('d2', director, '[Z2 director → developer Z2c] reply-to: x\n\nStep Z2c', 510000) ?? '', /past the 500k hard cap/);
+    assert.match(call('d3', director, '[Z2 director → auditor 5] reply-to: x', 260000) ?? '', /Hand over now/);
+    assert.match(call('d4', director, '[Z1 director → director] reply-to: x', 260000) ?? '', /Hand over now/, "another phase's director");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the hard cap lifts once the chat is back under it at the end of a turn, and past it again the chat is told again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  try {
+    const state = path.join(dir, 'state');
+    const call = (size: number) => stop({ session_id: 'd', transcript_path: transcript(dir, 'd', '[Z2 director]\nYou are the director', size) }, 250000, project, state, 500000);
+    const bash = () => preToolUse({ session_id: 'd', transcript_path: path.join(dir, 'd.jsonl'), tool_name: 'Bash', tool_input: { command: 'ls' } }, project, state);
+    assert.match(call(510000) ?? '', /past the 500k hard cap/);
+    assert.match(bash() ?? '', /must hand over/);
+    assert.equal(call(20000), undefined, 'summarised: under the limit, nothing to tell');
+    assert.equal(bash(), undefined, 'the block lifted');
+    assert.match(call(505000) ?? '', /past the 500k hard cap/, 'told again');
+    assert.match(bash() ?? '', /must hand over/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an exempt chat is not told to hand over, and a message to the director without its statement is blocked', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const proj = path.join(dir, path.basename(dir));
+  try {
+    const state = path.join(dir, 'state');
+    const file = transcript(dir, 'dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a', 300000);
+    const call = () => stop({ session_id: 'dev', transcript_path: file }, 250000, proj, state);
+    // Not exempt: told once, as before.
+    assert.match(call() ?? '', /Hand over now/);
+    const send = (message: string, tool_name = 'mcp__host__send_message') =>
+      preToolUse({ session_id: 'dev', transcript_path: file, tool_name, tool_input: { session: 'x', message } }, proj, state);
+    const report = '[Z2 developer Z2a → director] reply-to: y\nReport.';
+    assert.equal(send(report), undefined, 'not exempt: no statement asked');
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 dev', step: 3 } });
+    assert.equal(call(), undefined);
+    assert.match(send(report) ?? '', /holds a context exemption.*"Context exemption: still needed" or "Context exemption: can hand over".*send it again/s);
+    assert.match(send(report, 'send_message') ?? '', /holds a context exemption/);
+    assert.equal(send(`${report}\nContext exemption: still needed`), undefined);
+    assert.equal(send(`${report}\nContext exemption: can hand over`), undefined);
+    assert.equal(send('[Z2 developer Z2a → auditor 1] reply-to: y\nA question.'), undefined, 'only messages to the director');
+    // Ended: told to hand over again.
+    writeExempt(proj, 'Z2', {});
+    assert.match(call() ?? '', /Hand over now/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'agent-organizer', path.basename(dir)), { recursive: true, force: true });
+  }
+});
+
+test('the director, and the exempt chat itself, are told its size once per new 100k step', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
+  const proj = path.join(dir, path.basename(dir));
+  try {
+    const state = path.join(dir, 'state');
+    const director = transcript(dir, 'dir', '[Z2 director]\nYou are the director.');
+    const developer = transcript(dir, 'dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a');
+    const other = transcript(dir, 'other', '[Z2 director → developer Z2b] reply-to: x\nStep Z2b');
+    // A tool the hook matcher names: the notice only ever follows one of those.
+    const post = (file: string, session: string) => postToolUse({ session_id: session, transcript_path: file, tool_name: 'mcp__host__send_message' }, proj, state);
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 developer: Z2a', step: 6 } });
+    assert.match(post(director, 'dir') ?? '', /Z2 developer: Z2a holds a context exemption and is past 600k tokens/);
+    assert.equal(post(director, 'dir'), undefined);
+    assert.match(post(developer, 'dev') ?? '', /This chat holds a context exemption and is past 600k tokens/);
+    assert.equal(post(developer, 'dev'), undefined);
+    assert.equal(post(other, 'other'), undefined);
+    writeExempt(proj, 'Z2', { dev: { since: 0, title: 'Z2 developer: Z2a', step: 7 } });
+    assert.match(post(director, 'dir') ?? '', /past 700k/);
+    assert.match(post(developer, 'dev') ?? '', /past 700k/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(os.tmpdir(), 'agent-organizer', path.basename(dir)), { recursive: true, force: true });
   }
 });
 
@@ -100,6 +235,13 @@ test('the hook script blocks with exit code 2', () => {
     assert.equal(blocked.status, 2);
     assert.match(blocked.stderr.toString(), /no git push/);
     assert.equal(run({ command: 'git status' }).status, 0);
+    // A Stop command from before the cap (limit only) gets the 500k cap.
+    const big = transcript(dir, 'big', '[Z2 developer] Step Z2a', 510000);
+    const stopped = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'relay', 'hooks.js'), 'stop', '250000'], {
+      input: JSON.stringify({ session_id: 'big', transcript_path: big, cwd: dir }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, TEMP: dir, TMP: dir, TMPDIR: dir },
+    });
+    assert.match(stopped.stdout.toString(), /past the 500k hard cap/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

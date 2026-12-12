@@ -3,10 +3,12 @@ import * as path from 'path';
 import { phaseOf } from '../classify';
 import { Board, ChatCard } from '../board';
 import { phaseFolder } from './phase';
+import { clip, Task, taskOf } from '../task';
 import { ChatStats } from '../transcripts';
 import { RelayMessage } from './messages';
 import { Caps, relayLimits, Resume, StepClock } from './limits';
 import { awaitingReplies, noReplyAlerts } from './replies';
+import { exemptions } from './exempt';
 
 /** A relay message placed on the board: its phase and both ends. */
 export interface RelayEntry {
@@ -44,6 +46,8 @@ export interface Charter {
   line?: string;
   /** Review rounds allowed per plan or report. */
   rounds: number;
+  /** The first sentence of the charter's "Goal" section: the directors' task. */
+  goal?: Task;
   /** The caps the charter names; an absent one falls back to the owner's setting (none for cost); null is "none". */
   stepHours?: number | null;
   stepsPerRun?: number;
@@ -77,6 +81,8 @@ export interface RelayView {
 /** The owner's settings the relay view applies. */
 export interface RelaySettings {
   limitTokens: number;
+  /** The hard cap: past it a chat hands over, context exemption or not. */
+  capTokens: number;
   noReplyMs: number;
   stepHours: number;
   stepsPerRun: number;
@@ -84,6 +90,8 @@ export interface RelaySettings {
 
 const DEFAULT_ROUNDS = 3;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+/** A plan or report starts with that word after its header; the rounds alert counts only these. */
+const REVIEWED = /^(plan|report)\b/i;
 
 /** Every relay message, with its phase and both ends found on the board. */
 export function relayEntries(board: Board, chats: ChatStats[]): RelayEntry[] {
@@ -115,14 +123,17 @@ export function readCharter(project: string, phase: string): Charter {
   const file = `handoff/${phaseFolder(phase)}/charter.md`;
   let text: string;
   try {
-    text = fs.readFileSync(path.join(project, file), 'utf8');
+    text = fs.readFileSync(path.join(project, file), 'utf8').replace(/\r/g, '');
   } catch {
     return { status: 'missing', rounds: DEFAULT_ROUNDS, file };
   }
   const line = /^\s*Status:\s*(.+)$/im.exec(text)?.[1].trim();
   const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
+  // A goal that still holds the template's "<...>" is not written yet.
+  const goal = (/^#+\s*goal\b.*\n([\s\S]*?)(?=^#|(?![\s\S]))/im.exec(text)?.[1] ?? '').replace(/<!--[\s\S]*?-->/g, '');
   return {
     status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file,
+    goal: /<[^>\n]+>/.test(goal) ? undefined : taskOf(goal),
     stepHours: cap(/time cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^([\d,]+(?:\.\d+)?)\s*(h|hours?|m|mins?|minutes?)\b/i, m => number(m[1])! / (/^m/i.test(m[2]) ? 60 : 1)),
     stepsPerRun: number(/steps per run[^:\n]*:\s*(\d+)/i.exec(text)?.[1]),
     costUsd: cap(/cost cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^\$\s*([\d,]+(?:\.\d+)?)|^([\d,]+(?:\.\d+)?)\s*(?:dollars?|usd)\b/i, m => number(m[1] ?? m[2])!),
@@ -161,9 +172,13 @@ export function relayViews(
     }
     const cards = Object.values(group.columns).flat();
     awaitingReplies(cards, mine);
+    exemptions(cards, mine);
+    for (const director of group.columns.director) {
+      director.task = charter.goal ?? director.task;
+    }
     const steps = group.columns.developer.map(dev => ({
       title: dev.title,
-      sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled).length,
+      sent: mine.filter(e => e.from.id === dev.id && e.to.role === 'director' && !e.message.cancelled && REVIEWED.test(summary(e.message.text))).length,
     }));
     // The charter's caps win: the chats read the charter, not the settings.
     const caps: Caps = {
@@ -187,7 +202,7 @@ export function relayViews(
       steps,
       alerts: [
         ...(stop ? [{ level: 'stop' as const, text: `${stop} The relay is stopped for you.`, resumable: true }] : []),
-        ...alerts(cards, mine, charter, steps, settings.limitTokens, now),
+        ...alerts(cards, mine, charter, steps, settings, now),
         ...noReplyAlerts(cards, now, settings.noReplyMs),
       ],
       links: links(mine),
@@ -199,7 +214,7 @@ export function relayViews(
   return views;
 }
 
-function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], limitTokens: number, now: number): Alert[] {
+function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], { limitTokens, capTokens }: RelaySettings, now: number): Alert[] {
   const out: Alert[] = [];
   if (entries.length && charter.status !== 'approved') {
     out.push({ level: 'stop', text: `Chats are messaging each other, but the charter is ${charter.status === 'missing' ? 'missing' : 'not marked approved'}.` });
@@ -212,7 +227,14 @@ function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, step
     if (c.wokenWhileWaiting) {
       out.push({ level: 'warn', text: `${c.title} got ${c.wokenWhileWaiting} chat message(s) while waiting for you; check it did not act on them.` });
     }
-    if (c.contextNow >= limitTokens) {
+    if (c.exempt?.statement === null) {
+      out.push({ level: 'warn', text: `${c.title} holds a context exemption, but its last message to the director does not say whether it still needs it.` });
+    } else if (c.exempt?.statement === 'can hand over') {
+      out.push({ level: 'warn', text: `${c.title} says it can hand over; the director should end its context exemption.` });
+    }
+    if (c.exempt && c.contextNow > capTokens) {
+      out.push({ level: 'warn', text: `${c.title} is past the hard cap (${Math.round(c.contextNow / 1000)}k), exemption or not; it should hand over.` });
+    } else if (!c.exempt && c.contextNow >= limitTokens) {
       out.push({ level: 'warn', text: `${c.title} is past the size limit (${Math.round(c.contextNow / 1000)}k); it should hand over.` });
     }
   }
@@ -246,7 +268,7 @@ function end(card: ChatCard | undefined, headerRole: string | undefined, chatId:
 function summary(text: string): string {
   const body = text.split('\n').slice(/^\s*\[[^\]]*\]/.test(text) ? 1 : 0);
   const line = body.find(l => l.trim())?.trim() ?? '';
-  return line.length > 120 ? line.slice(0, 117) + '...' : line;
+  return clip(line, 120);
 }
 
 function allCards(board: Board): ChatCard[] {

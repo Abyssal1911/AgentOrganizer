@@ -87,10 +87,11 @@ function header(/** @type {any} */ board) {
   tools.append(prompt, setup);
   const plan = state.merge?.plan;
   if (state.merge) {
-    const merge = button(plan ? `Merge ${plan.branch} into ${plan.target}…` : 'Merge (refused)', () => vscode.postMessage({ type: 'merge' }));
+    const merge = button(plan ? `Merge ${plan.branch} at ${plan.commit.slice(0, 7)} into ${plan.target}…` : 'Merge (refused)', () => vscode.postMessage({ type: 'merge' }));
     merge.disabled = !plan;
     merge.title = plan
       ? `The director's proposal (${state.merge.file}). Makes a merge commit on ${plan.target}, after you confirm; nothing is pushed. On a conflict nothing changes and the files are listed.`
+        + (plan.later ? ` ${plan.branch} has ${plan.later} later commit(s); they are not part of this merge.` : '')
       : state.merge.refused;
     tools.append(merge);
   }
@@ -126,7 +127,7 @@ function statusStrip(/** @type {any} */ board) {
     label.title = s.hint;
     row.append(label);
     for (const c of group) {
-      const pill = button(c.phase ? `${c.phase} ${c.role}: ${c.title}` : c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
+      const pill = button(c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
       pill.className = 'status-pill';
       pill.title = `${s.hint}\nClick to open the chat.`;
       row.append(pill);
@@ -172,9 +173,7 @@ function phaseSection(/** @type {any} */ phase) {
 function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {string[] | undefined} */ links) {
   const level = c.contextNow >= state.limitTokens ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
   const box = el('div', `card ${level}${c.archived ? ' archived' : ''}`);
-  const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
-  title.title = c.title;
-  box.append(title);
+  box.append(...cardHead(c, number));
 
   const meta = el('div', 'meta');
   if (c.step) {
@@ -200,6 +199,9 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     const waiting = el('span', 'chip alert', 'waits for you');
     waiting.title = 'This chat asked you a question. Open it and answer there.';
     meta.append(waiting);
+  }
+  if (c.exempt) {
+    meta.append(exemptChip(c.exempt));
   }
   if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
     const alert = el('span', 'chip alert', 'edited the project');
@@ -248,6 +250,26 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   }
   box.append(actions);
   return box;
+}
+
+/** The card's title and, beneath it, its task in less than a sentence; none when the chat gave no task. */
+function cardHead(/** @type {any} */ c, /** @type {string} */ number) {
+  const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
+  title.title = c.vscodeTitle ? `${c.title}\nIn VS Code's chat list: ${c.vscodeTitle}` : c.title;
+  if (!c.task) {
+    return [title];
+  }
+  const task = el('div', 'task muted', c.task.line);
+  task.title = c.task.full;
+  return [title, task];
+}
+
+/** A developer the director let work past the size limit, with what it last told the director. */
+function exemptChip(/** @type {{since: number, statement?: string | null}} */ exempt) {
+  const chip = el('span', exempt.statement === null || exempt.statement === 'can hand over' ? 'chip alert' : 'chip', 'exempt');
+  const said = exempt.statement === undefined ? 'no message to the director since' : exempt.statement === null ? 'its last message to the director does not say' : exempt.statement;
+  chip.title = `The director let this chat work past the size limit, at ${new Date(exempt.since).toLocaleTimeString()}. Still needed? ${said}.`;
+  return chip;
 }
 
 /** Counts down the 5-minute prompt cache from the chat's last model call, then shows it cold. */

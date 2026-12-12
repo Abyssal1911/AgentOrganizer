@@ -119,7 +119,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       projects: [...this.watches.values()].map(w => ({ path: w.project.path, label: w.project.label })),
       selected: selected?.project.path,
       setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
-      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens),
+      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens, settings.capTokens),
       merge: selected && this.offer(selected.project.path),
       warnTokens: config.get<number>('warnTokens', 150000),
       ...settings,
@@ -227,7 +227,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       return;
     }
     const answer = await vscode.window.showWarningMessage(
-      `Merge ${plan.branch} into ${plan.target}?`,
+      `Merge ${plan.branch} at ${plan.commit.slice(0, 7)} into ${plan.target}?`,
       {
         modal: true,
         detail: `The director's proposal. Makes a merge commit on ${plan.target} in ${selected.project.label}, with the message:
@@ -235,7 +235,8 @@ ${plan.message}
 
 `
           + `The project's folder stays as it is, and nothing is pushed.`
-          + (plan.uncommitted ? `\n\n${plan.uncommitted} uncommitted file(s) are not part of the merge.` : ''),
+          + (plan.later ? `\n\n${plan.branch} has ${plan.later} later commit(s); they are not part of this merge.` : '')
+          + (plan.uncommitted ?`\n\n${plan.uncommitted} uncommitted file(s) are not part of the merge.` : ''),
       },
       'Merge',
     );
@@ -344,6 +345,7 @@ function html(webview: vscode.Webview, media: vscode.Uri): string {
 function relaySettings(config: vscode.WorkspaceConfiguration): RelaySettings {
   return {
     limitTokens: config.get<number>('limitTokens', 250000),
+    capTokens: config.get<number>('exemptCapTokens', 500000),
     noReplyMs: config.get<number>('noReplyMinutes', 10) * 60000,
     stepHours: config.get<number>('stepHours', 3),
     stepsPerRun: config.get<number>('stepsPerRun', 3),

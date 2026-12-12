@@ -93,6 +93,11 @@ export function promptStep(prompt: string): string | undefined {
   return header ? header.step : STEP_OPENING.exec(prompt)?.[1];
 }
 
+/** A step without its quick marker: Z2c-quick is step Z2c, done as a quick step. */
+export function stepBase(step: string): string {
+  return step.replace(/-quick$/, '');
+}
+
 /** A phase name as the owner wrote it, without a leading "Phase": "Phase-T0" is T0. */
 export function phaseName(raw: string): string {
   const name = raw.trim().replace(/[\s·|:,-]+$/, '');

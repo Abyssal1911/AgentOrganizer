@@ -66,6 +66,14 @@ test('the step code (or the auditor\'s number) follows the role of the chat doin
   assert.equal(phaseOf('A2c'), 'A2');
 });
 
+test('a quick step\'s "-quick" code parses everywhere a step code does', () => {
+  assert.deepEqual(parseHeader('[A2 director → developer A2g-quick] reply-to: x'), { phase: 'A2', from: 'director', to: 'developer', step: 'A2g-quick', replyTo: 'x' });
+  assert.deepEqual(parseHeader('[A2 developer A2g-quick → director] reply-to: x'), { phase: 'A2', from: 'developer', to: 'director', step: 'A2g-quick', replyTo: 'x' });
+  assert.equal(promptStep('Step A2g-quick: fix a typo.'), 'A2g-quick');
+  assert.deepEqual(detect('Step A2g-quick: fix a typo.'), { role: 'developer', step: 'A2g-quick' });
+  assert.equal(phaseOf('A2g-quick'), 'A2');
+});
+
 test('a later prompt starts a new step: "Step X:" or a header with a code', () => {
   assert.equal(promptStep('Step U1d-b: long routes, second try.'), 'U1d-b');
   assert.equal(promptStep('[A2 director → developer A2d] reply-to: x\nStep A2d: polish.'), 'A2d');

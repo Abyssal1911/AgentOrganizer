@@ -1,4 +1,5 @@
 import type { ChatCard, PhaseGroup } from '../board';
+import { stepBase } from '../classify';
 
 /** The caps a phase runs under: the charter's, else the owner's settings. */
 export interface Caps {
@@ -26,7 +27,7 @@ export interface StepClock {
  * The phase's current step and when it began: the latest step code a developer
  * chat of the phase was given. A successor carrying the same code, or no code
  * (an old-format header gives the phase name), continues the step, so a
- * hand-over keeps its clock and its Resume.
+ * hand-over keeps its clock and its Resume. Turning quick, or back, does too.
  */
 export function currentStep(group: PhaseGroup): Resume | undefined {
   const starts = group.columns.developer.flatMap(c => c.stepStarts.length
@@ -34,7 +35,7 @@ export function currentStep(group: PhaseGroup): Resume | undefined {
     : c.step && c.firstAt !== undefined ? [{ step: c.step, at: c.firstAt }] : []);
   let current: Resume | undefined;
   for (const start of starts.sort((a, b) => a.at - b.at)) {
-    if (!current || (start.step !== current.step && start.step !== group.name)) {
+    if (!current || (stepBase(start.step) !== stepBase(current.step) && start.step !== group.name)) {
       current = start;
     }
   }

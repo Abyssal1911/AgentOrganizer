@@ -77,6 +77,15 @@ test('a hand-over keeps the step clock and its Resume; only a new step code rest
   assert.deepEqual(next.clock, { step: 'Z2b', activeMs: hour, capMs: 3 * hour });
 });
 
+test('a step that turns quick, or back, keeps its clock: "Z2c" and "Z2c-quick" are one step', () => {
+  const stats = [chat('dev', '[Z2 director → developer Z2c] reply-to: x', [{ from: t0, to: t0 + 3 * hour + 1 }], {
+    stepStarts: [{ step: 'Z2c', at: t0 }, { step: 'Z2c-quick', at: t0 + hour }, { step: 'Z2c', at: t0 + 2 * hour }],
+  })];
+  const limits = relayLimits(buildBoard(stats, new Map(), {}).phases[0], { stepHours: 3, stepsPerRun: 3 }, undefined, t0 + 3 * hour + 1);
+  assert.deepEqual(limits.clock, { step: 'Z2c', activeMs: 3 * hour + 1, capMs: 3 * hour });
+  assert.match(limits.stop ?? '', /^Step Z2c has run 3h 0m/);
+});
+
 test('the cost cap stops the relay; Resume lets the current step finish, and the next step stops again', () => {
   const stats = [
     chat('dir', '[Z2 director]', [{ from: t0, to: t0 + hour }], { costUsd: 30 }),
@@ -107,10 +116,13 @@ test('the charter\'s caps are read in both wordings; absent ones are left to the
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [undefined, undefined]);
     write('Status: approved\n- Cost cap: $1,500\n- Time cap: 90 minutes\n');
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [1500, 1.5]);
+    write('# Phase Z2 charter\n\nStatus: approved\n\n## Goal\nZombies that **wander**. Then more.\n');
+    assert.equal(readCharter(dir, 'Z2').goal?.line, 'Zombies that wander');
     write('Status: approved\n- Cost cap: 50 dollars\n- Time cap: none\n');
     assert.deepEqual([readCharter(dir, 'Z2').costUsd, readCharter(dir, 'Z2').stepHours], [50, null]);
+    assert.equal(readCharter(dir, 'Z2').goal, undefined);
     const board = buildBoard([chat('dev', '[Z2 director → developer Z2a] reply-to: x', [{ from: t0, to: t0 + 10 * hour }])], new Map(), {});
-    const settings = { limitTokens: 250000, noReplyMs: 10 * min, stepHours: 3, stepsPerRun: 3 };
+    const settings = { limitTokens: 250000, capTokens: 500000, noReplyMs: 10 * min, stepHours: 3, stepsPerRun: 3 };
     const views = relayViews(board, [], new Map(), () => readCharter(dir, 'Z2'), settings, t0 + 10 * hour);
     assert.equal(views.get('Z2')?.caps.stepHours, undefined, '"none" in the charter wins over the 3-hour setting');
     assert.equal(views.get('Z2')?.stop, undefined, 'no time stop after 10 hours');
@@ -138,7 +150,7 @@ test('a stopped relay raises one pop-up per stopped step, opening the director',
     chat('dir', '[Z2 director]', [{ from: t0, to: t0 + 4 * hour }]),
     chat('dev', '[Z2 director → developer Z2a] reply-to: x', [{ from: t0, to: t0 + 4 * hour }], { stepStarts: [{ step: 'Z2a', at: t0 }] }),
   ];
-  const settings = { limitTokens: 250000, noReplyMs: 10 * min, stepHours: 3, stepsPerRun: 3 };
+  const settings = { limitTokens: 250000, capTokens: 500000, noReplyMs: 10 * min, stepHours: 3, stepsPerRun: 3 };
   const charter = { status: 'approved' as const, rounds: 3, file: '' };
   const at = (now: number) => {
     const board = buildBoard(stats, new Map(), {});

@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import { buildBoard } from '../src/board';
 import { asksOwner } from '../src/relay/messages';
 import { mirror } from '../src/relay/mirror';
-import { Charter, relayEntries, relayViews } from '../src/relay/view';
+import { Charter, readCharter, relayEntries, relayViews } from '../src/relay/view';
 import { ChatLog } from '../src/transcripts';
+import { chat } from './helpers';
 
 const DIR_CHAT = '11111111-1111-4111-8111-111111111111';
 const DEV_CHAT = '22222222-2222-4222-8222-222222222222';
@@ -126,7 +127,7 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
 
   const draft: Charter = { status: 'draft', line: 'draft', rounds: 1, file: 'handoff/Z2/charter.md' };
   const now = Date.parse('2026-12-11T12:00:00Z');
-  const view = relayViews(board, entries, new Map(), () => draft, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!;
+  const view = relayViews(board, entries, new Map(), () => draft, { limitTokens: 250000, capTokens: 500000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!;
   assert.deepEqual(view.steps, [{ title: 'Z2 developer: Z2a', sent: 2 }]);
   assert.deepEqual(view.lines.map(l => l.summary), ['Step Z2a: spawn points. Read .claude/agent-organizer/developer.md first.', 'Approved, with one test first.', 'Also add a test.', 'Plan: add SpawnPoints.cs.', 'Report: built.']);
   assert.deepEqual(view.links, { dir: ['Z2 developer: Z2a'], dev: ['Z2 director'] });
@@ -137,7 +138,30 @@ test('a relay phase: both ends on the board, charter, steps and alerts', () => {
   ]);
   // One review round allowed: two plans and reports are the most a step may send without a stop.
   const approved: Charter = { ...draft, status: 'approved' };
-  assert.equal(relayViews(board, entries, new Map(), () => approved, { limitTokens: 250000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
+  assert.equal(relayViews(board, entries, new Map(), () => approved, { limitTokens: 250000, capTokens: 500000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now).get('Z2')!.alerts.some(a => a.text.includes('Z2a sent')), false);
+  // The director's task is the phase's goal, from the charter; the developer keeps its own.
+  const developerTask = board.phases[0].columns.developer[0].task;
+  relayViews(board, entries, new Map(), () => ({ ...approved, goal: { line: 'Zombies for Z2', full: 'Zombies for Z2.' } }), { limitTokens: 250000, capTokens: 500000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }, now);
+  assert.equal(board.phases[0].columns.director[0].task?.line, 'Zombies for Z2');
+  assert.equal(board.phases[0].columns.developer[0].task, developerTask);
+});
+
+test('a draft charter\'s goal placeholder is no goal; a goal is read whatever the line endings', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-draft-'));
+  try {
+    fs.mkdirSync(path.join(project, 'handoff', 'Z2'), { recursive: true });
+    const draft = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'charter.md'), 'utf8').replace(/\r\n/g, '\n');
+    const goal = (text: string) => {
+      fs.writeFileSync(path.join(project, 'handoff', 'Z2', 'charter.md'), text);
+      return readCharter(project, 'Z2').goal?.line;
+    };
+    assert.equal(goal(draft), undefined);
+    const written = draft.replace(/Base commit: <[^>]*>/, 'Zombies that wander. Base commit: abc.');
+    assert.equal(goal(written), 'Zombies that wander');
+    assert.equal(goal(written.replace(/\n/g, '\r\n')), 'Zombies that wander');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 });
 
 test('messages are mirrored once, numbered after what the folder holds', () => {
@@ -167,4 +191,21 @@ test('messages are mirrored once, numbered after what the folder holds', () => {
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }
+});
+
+test('the review-rounds alert counts plans and reports only', () => {
+  const board = buildBoard([chat('dir', '[Z2 director]\nYou are the director.'), chat('dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a')], new Map(), {});
+  const [dir] = board.phases[0].columns.director;
+  const [dev] = board.phases[0].columns.developer;
+  const entry = (text: string, at: number) => ({ phase: 'Z2', from: { id: dev.id, title: dev.title, role: 'developer' }, to: { id: dir.id, title: dir.title, role: 'director' },
+    message: { key: `k${at}`, at, kind: 'send' as const, text: `[Z2 developer Z2a → director] reply-to: x\n${text}`, cancelled: false, whileWaiting: false, changes: { added: 0, removed: 0, files: 0 } } });
+  const charter: Charter = { status: 'approved', rounds: 3, file: 'c' };
+  const sent = (texts: string[]) => relayViews(board, texts.map(entry), new Map(), () => charter, { limitTokens: 250000, capTokens: 500000, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 }).get('Z2')!;
+  const others = ['Committed: 1a2b3c4.', 'Question 1: which folder?', 'Handed over: my successor is agent-host-session://ahp-session/x.',
+    'Context exemption: still needed', 'Line check: I stopped at the stop line.', 'Waiting for your answer.', 'Planned to finish today; see the report soon.'];
+  assert.deepEqual(sent(others).steps, [{ title: dev.title, sent: 0 }]);
+  assert.equal(sent(others).alerts.some(a => a.text.includes('plans and reports')), false);
+  const reviews = ['Plan for Z2a', 'Plan, round 2', 'Plan (round 3)', 'Plan round 4', 'Report: built', 'Report, round 2', 'report round 3'];
+  assert.deepEqual(sent([...others, ...reviews]).steps, [{ title: dev.title, sent: 7 }]);
+  assert.match(sent(reviews).alerts.map(a => a.text).join(), /sent 7 plans and reports; the charter allows 3 review rounds/);
 });
