@@ -38,6 +38,10 @@ first; click one to open it:
   command or a tool waiting for your approval in the chat.
 - **Idle** (grey): turn finished.
 
+The arrow left of a group folds it to one row. Hover a chat and click its x to
+remove it from the strip (a dead chat that needs a hand-over, say); its card
+stays on the board, and it comes back when the chat does something new.
+
 Each phase shows its director, developer and auditor chats side by side. Bars
 show each chat's size: green, amber from 150k tokens, red from 250k (Settings,
 Agent Organizer). A green countdown shows how long the chat's prompt cache
@@ -51,6 +55,12 @@ GitHub bills.
 Roles and phases come from tags: a chat's first message (`[Z2 developer]`), or
 a director's check-in line at the start of a reply (`[Z2 director]`). Any
 phase name works, and a leading "Phase" is dropped. **Edit** corrects a chat.
+
+The arrow left of a phase's name folds it to its name, steps, chat count, cost
+and the role headings with their lines changed. Hover an unsorted chat and
+click its pin to keep it at the top of the unsorted chats, oldest pin first;
+click the pin again to unpin it. Folds, removals and pins are kept per project,
+also across restarts.
 
 ## Notifications
 

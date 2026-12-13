@@ -30,6 +30,11 @@ function statusOf(/** @type {any} */ c, /** @type {number} */ now, /** @type {nu
   return 'idle';
 }
 
+/** A chat the owner removed from the strip stays off it until it does something new. */
+function hiddenFromStrip(/** @type {any} */ c, /** @type {Record<string, number>} */ hidden) {
+  return Object.hasOwn(hidden, c.id) && (c.lastAt ?? 0) <= hidden[c.id];
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { STALL_MS, STATUSES, statusOf };
+  module.exports = { STALL_MS, STATUSES, statusOf, hiddenFromStrip };
 }

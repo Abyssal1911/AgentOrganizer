@@ -49,7 +49,9 @@ function render() {
     details.addEventListener('toggle', () => { unsortedOpen = details.open; });
     details.append(el('summary', '', `Unsorted chats (${board.unsorted.length})`));
     const list = el('div', 'cards');
-    board.unsorted.forEach((/** @type {any} */ c) => list.append(card(c, '')));
+    const pinned = state.view.pinned.map((/** @type {string} */ id) => board.unsorted.find((/** @type {any} */ c) => c.id === id)).filter(Boolean);
+    [...pinned, ...board.unsorted.filter((/** @type {any} */ c) => !pinned.includes(c))]
+      .forEach(c => list.append(unsortedCard(c, pinned.includes(c))));
     details.append(list);
     root.append(details);
   }
@@ -107,14 +109,17 @@ function header(/** @type {any} */ board) {
   return bar;
 }
 
-/** Where every recently active chat stands, most urgent first. */
+/** Where every recently active chat stands, most urgent first; chats the owner removed stay off until they do something new. */
 function statusStrip(/** @type {any} */ board) {
   const now = Date.now();
-  const cards = [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]
+  const recent = [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]
     .filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
+  const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden));
   const strip = el('div', 'status');
   if (!cards.length) {
-    strip.append(el('span', 'muted', 'No chats active in the last 24 hours.'));
+    strip.append(el('span', 'muted', recent.length
+      ? 'Every recent chat was removed from this list; each comes back when it does something new.'
+      : 'No chats active in the last 24 hours.'));
     return strip;
   }
   for (const s of STATUSES) {
@@ -122,31 +127,58 @@ function statusStrip(/** @type {any} */ board) {
     if (!group.length) {
       continue;
     }
-    const row = el('div', `status-group ${s.key}`);
+    const key = `status:${s.key}`;
+    const row = el('div', `status-group ${s.key}${folded(key) ? ' folded' : ''}`);
     const label = el('span', 'status-label', `${s.label} (${group.length})`);
     label.title = s.hint;
-    row.append(label);
+    row.append(foldToggle(key), label);
     for (const c of group) {
-      const pill = button(c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
-      pill.className = 'status-pill';
-      pill.title = `${s.hint}\nClick to open the chat.`;
-      row.append(pill);
+      row.append(statusItem(c, s.hint));
     }
     strip.append(row);
   }
   return strip;
 }
 
+/** A chat in the status strip: click to open it; the × on hover removes it from the strip until it does something new. */
+function statusItem(/** @type {any} */ c, /** @type {string} */ hint) {
+  const item = el('span', 'status-item');
+  const pill = button(c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
+  pill.className = 'status-pill';
+  pill.title = `${hint}\nClick to open the chat.`;
+  const remove = button('×', () => vscode.postMessage({ type: 'hide', id: c.id, lastAt: c.lastAt ?? 0 }));
+  remove.className = 'status-remove';
+  remove.title = 'Remove from this list. The chat comes back when it does something new; its card stays on the board.';
+  item.append(pill, remove);
+  return item;
+}
+
+/** The arrow that folds a status group to one row, or a phase to its head and role headings; kept across restarts. */
+function foldToggle(/** @type {string} */ key) {
+  const isFolded = folded(key);
+  const toggle = button(isFolded ? '▸' : '▾', () => vscode.postMessage({ type: 'fold', key, folded: !isFolded }));
+  toggle.className = 'fold';
+  toggle.title = isFolded ? 'Unfold' : 'Fold';
+  return toggle;
+}
+
+function folded(/** @type {string} */ key) {
+  return state.view.folded.includes(key);
+}
+
 function phaseSection(/** @type {any} */ phase) {
+  const key = `phase:${phase.name}`;
+  const isFolded = folded(key);
   const section = el('section', 'phase');
   const head = el('div', 'phase-head');
-  head.append(el('h2', '', `Phase ${phase.name}`));
+  head.append(foldToggle(key), el('h2', '', `Phase ${phase.name}`));
   for (const step of phase.steps) {
     head.append(el('span', 'chip', step));
   }
-  head.append(el('span', 'muted right', `≈ ${money(phase.costUsd)}`));
+  const count = COLUMNS.reduce((n, role) => n + phase.columns[role].length, 0);
+  head.append(el('span', 'muted right', `${count} chat${count === 1 ? '' : 's'} · ≈ ${money(phase.costUsd)}`));
   section.append(head);
-  if (phase.relay) {
+  if (phase.relay && !isFolded) {
     section.append(relaySection(phase));
   }
   const columns = el('div', 'columns');
@@ -160,6 +192,10 @@ function phaseSection(/** @type {any} */ phase) {
       heading.append(' ', changeSpans(total));
     }
     col.append(heading);
+    if (isFolded) {
+      columns.append(col);
+      continue;
+    }
     if (!chats.length) {
       col.append(el('p', 'muted empty', 'none'));
     }
@@ -249,6 +285,18 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     actions.append(handover);
   }
   box.append(actions);
+  return box;
+}
+
+/** An unsorted chat's card, with a pin on hover: pinned cards lead the list, oldest pin first. */
+function unsortedCard(/** @type {any} */ c, /** @type {boolean} */ pinned) {
+  const box = card(c, '');
+  box.classList.add('pinnable');
+  box.classList.toggle('pinned', pinned);
+  const pin = button('📌', () => vscode.postMessage({ type: 'pin', id: c.id, pinned: !pinned }));
+  pin.className = 'pin';
+  pin.title = pinned ? 'Unpin' : 'Pin to the top of the unsorted chats';
+  box.append(pin);
   return box;
 }
 

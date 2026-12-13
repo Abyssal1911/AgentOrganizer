@@ -18,6 +18,8 @@ const OVERRIDES_KEY = 'agentOrganizer.overrides';
 /** Per project path (lower case), per phase: the step the owner let go on after a stop. */
 const RESUMES_KEY = 'agentOrganizer.resumes';
 const PROJECT_KEY = 'agentOrganizer.project';
+/** Per project path (lower case): how the owner arranged its board. */
+const VIEW_KEY = 'agentOrganizer.view';
 const POLL_MS = 2000;
 const TITLES_MS = 15000;
 /** How long the board keeps a merge offer before asking git again; a new proposal is checked at once. */
@@ -28,7 +30,22 @@ type FromWebview =
   | { type: 'project'; path: string }
   | { type: 'copy' | 'open' | 'edit' | 'copyHandover'; id: string }
   | { type: 'openFile'; file: string }
-  | { type: 'resume'; phase: string };
+  | { type: 'resume'; phase: string }
+  | ViewChange;
+
+type ViewChange =
+  | { type: 'fold'; key: string; folded: boolean }
+  | { type: 'hide'; id: string; lastAt: number }
+  | { type: 'pin'; id: string; pinned: boolean };
+
+/** Status groups and phases folded ("status:handover", "phase:Z3"), chats removed from the status strip with their last activity then, and pinned unsorted chats, oldest pin first. */
+interface BoardView {
+  folded: string[];
+  hidden: Record<string, number>;
+  pinned: string[];
+}
+
+const NO_VIEW: BoardView = { folded: [], hidden: {}, pinned: [] };
 
 /**
  * The Board view. Every listed project is read in the background, so the
@@ -121,6 +138,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
       hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens, settings.capTokens),
       merge: selected && this.offer(selected.project.path),
+      view: (selected && this.ctx.globalState.get<Record<string, BoardView>>(VIEW_KEY, {})[selected.project.path.toLowerCase()]) ?? NO_VIEW,
       warnTokens: config.get<number>('warnTokens', 150000),
       ...settings,
     });
@@ -171,6 +189,11 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
         return;
       case 'resume':
         await this.resume(selected, m.phase);
+        return;
+      case 'fold':
+      case 'hide':
+      case 'pin':
+        await this.changeView(selected, m);
         return;
     }
     await this.onCardMessage(m, selected);
@@ -262,6 +285,30 @@ ${plan.message}
     this.tick(true);
     void vscode.window.showInformationMessage(`Relay of phase ${phase} resumed: step ${view.clock.step} ${view.caps.stepHours === undefined ? 'may finish over the cost cap' : `gets a fresh ${view.caps.stepHours}-hour cap`}. `
       + 'Tell the director in its chat that it may go on.');
+  }
+
+  /** Folds, removals from the status strip and pins on the selected project's board; chats gone from the project are dropped. */
+  private async changeView(selected: ProjectWatch | undefined, m: ViewChange): Promise<void> {
+    if (!selected) {
+      return;
+    }
+    const all = { ...this.ctx.globalState.get<Record<string, BoardView>>(VIEW_KEY, {}) };
+    const key = selected.project.path.toLowerCase();
+    const old = all[key] ?? NO_VIEW;
+    const ids = new Set(selected.cards().map(c => c.id));
+    const folded = old.folded.filter(k => m.type !== 'fold' || k !== m.key);
+    const hidden = Object.fromEntries(Object.entries(old.hidden).filter(([id]) => ids.has(id)));
+    const pinned = old.pinned.filter(id => ids.has(id) && (m.type !== 'pin' || id !== m.id));
+    if (m.type === 'fold' && m.folded) {
+      folded.push(m.key);
+    } else if (m.type === 'hide' && ids.has(m.id)) {
+      hidden[m.id] = m.lastAt;
+    } else if (m.type === 'pin' && m.pinned && ids.has(m.id)) {
+      pinned.push(m.id);
+    }
+    all[key] = { folded, hidden, pinned };
+    await this.ctx.globalState.update(VIEW_KEY, all);
+    this.render();
   }
 
   private async copyHandover(card: ChatCard): Promise<void> {

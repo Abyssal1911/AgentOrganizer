@@ -6,7 +6,7 @@ import { card as baseCard } from './helpers';
 
 // The Board view's script, which also exports for Node.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { statusOf, STATUSES, STALL_MS } = require('../../media/status.js');
+const { statusOf, hiddenFromStrip, STATUSES, STALL_MS } = require('../../media/status.js');
 
 const now = Date.parse('2026-12-11T12:00:00Z');
 const min = 60 * 1000;
@@ -29,6 +29,14 @@ test('a turn is stalled only after 10 minutes with no new line', () => {
   assert.equal(STALL_MS, 10 * min);
   assert.equal(statusOf(card('a', { turnOpen: true, lastAt: now - STALL_MS }), now, LIMIT), 'working');
   assert.equal(statusOf(card('b', { turnOpen: true, lastAt: now - STALL_MS - 1 }), now, LIMIT), 'stalled');
+});
+
+test('a chat removed from the strip stays off it until it does something new', () => {
+  const hidden = { a: now - min };
+  assert.equal(hiddenFromStrip(card('a'), hidden), true);
+  assert.equal(hiddenFromStrip(card('a', { lastAt: now }), hidden), false);
+  assert.equal(hiddenFromStrip(card('b'), hidden), false);
+  assert.equal(hiddenFromStrip(card('constructor'), hidden), false);
 });
 
 test('the notifier raises one event per new fact, and again when a fact ends and comes back', () => {
