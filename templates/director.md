@@ -96,3 +96,7 @@ owner's click runs it.
 Call the auditor at the end of the phase (and mid-phase when you judge it
 useful or the charter asks). Its prompt states what it audits under the
 heading "What to audit".
+A brief you write for the next phase's director gives no check-in tag, not
+even a placeholder: the new director checks in only once the owner names
+the phase, as the board's director prompt says (relay-protocol.md, "Your
+place in the organizer").

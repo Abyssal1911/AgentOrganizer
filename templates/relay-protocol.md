@@ -27,7 +27,10 @@ Every chat enters the Agent Organizer, under its phase, by a tag: the
 director by its check-in line `[<phase> director]` at the start of a reply
 once the phase is named; every other chat by the header of the first
 message it receives. Until then the chat sits under "Unsorted", and the
-phase's hooks do not apply to it. Claude Code may label a hook's notice
+phase's hooks do not apply to it. The first tag sets the chat's phase for
+good: a placeholder such as `[Next director]` makes "Next" its phase, and
+the hooks then block its writes to the real phase's handoff folder; only a
+fresh chat starts under another phase. Claude Code may label a hook's notice
 "hook blocking error" after the call went through: it is information, not a
 failed call.
 
