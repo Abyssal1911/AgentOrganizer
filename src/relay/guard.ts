@@ -121,7 +121,8 @@ function modelBlock(ctx: GuardContext, toolName: string, input: Record<string, u
     }
     if (!isRelayModel(ctx.model)) {
       return `Blocked by the Agent Organizer: every relay chat runs on Opus 5.5, but this chat runs on ${ctx.model ?? 'an unknown model'}, `
-        + 'and a chat it creates runs the same. Ask the owner to switch this chat to Opus 5.5 in its window, then create the chat again.';
+        + 'and a chat it creates runs the same. Ask the owner to switch this chat to Opus 5.5 in its window, then create the chat again. '
+        + 'If the owner has just switched it, create the chat again once now: the check reads your previous call.';
     }
   }
   if (toolName === 'Agent' && input.subagent_type !== 'fork' && input.model !== AGENT_MODEL) {

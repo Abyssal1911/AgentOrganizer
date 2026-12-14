@@ -141,7 +141,7 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
   }
   const ctx = guardContext(chat, input, project);
   if (/(^|__)create_session$/.test(input.tool_name)) {
-    // The call's own reply is in the transcript already, with the model it ran on.
+    // Claude Code saves this call only after the hook, so this reads the previous call's model.
     const log = new ChatLog(input.transcript_path, input.session_id);
     log.update();
     ctx.model = log.stats.model;

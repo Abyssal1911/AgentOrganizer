@@ -82,7 +82,8 @@ plan; a hook blocks the rest. `create_session` with:
   picker's names, and naming one can move the chat to another provider,
   where the organizer cannot see it. Every relay chat runs on Opus 5.5: a
   hook blocks `create_session` while your last reply ran on another model
-  (ask the owner to switch your window to Opus 5.5), and an `Agent` call (a
+  (ask the owner to switch your window to Opus 5.5; right after a switch,
+  the first try is still blocked once: try again), and an `Agent` call (a
   subagent) without `model: "opus"`; a fork runs your model and needs none.
   The board warns the owner when a relay chat's reply ran on another model.
 

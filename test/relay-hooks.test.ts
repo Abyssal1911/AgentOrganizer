@@ -386,7 +386,9 @@ test('a chat creates chats only while its last reply ran on Opus 5.5, read from 
     const first = user('[Z2 director]\nYou are the director of phase Z2.');
     const create = (name: string, rows: object[]) => preToolUse({ session_id: name, transcript_path: write(dir, name, [first, ...rows]),
       tool_name: 'mcp__host__create_session', tool_input: { prompt: '[Z2 director → developer Z2a] reply-to: x' } }, project, state);
-    assert.match(create('fable', [on('claude-opus-5-5'), on('claude-fable-5')]) ?? '', /runs on claude-fable-5/);
+    // Claude Code saves a call only after its hook, so the check reads the previous call: right after a switch the
+    // first try is blocked and told to try once more, and the retry reads the switched call.
+    assert.match(create('fable', [on('claude-opus-5-5'), on('claude-fable-5')]) ?? '', /runs on claude-fable-5.*create the chat again once/);
     assert.equal(create('opus', [on('claude-fable-5'), on('claude-opus-5-5'), on('<synthetic>')]), undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
