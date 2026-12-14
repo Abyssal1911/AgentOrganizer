@@ -27,7 +27,10 @@ Every chat enters the Agent Organizer, under its phase, by a tag: the
 director by its check-in line `[<phase> director]` at the start of a reply
 once the phase is named; every other chat by the header of the first
 message it receives. Until then the chat sits under "Unsorted", and the
-phase's hooks do not apply to it. Claude Code may label a hook's notice
+phase's hooks do not apply to it. The first tag sets the chat's phase for
+good: a placeholder such as `[Next director]` makes "Next" its phase, and
+the hooks then block its writes to the real phase's handoff folder; only a
+fresh chat starts under another phase. Claude Code may label a hook's notice
 "hook blocking error" after the call went through: it is information, not a
 failed call.
 
@@ -75,9 +78,14 @@ plan; a hook blocks the rest. `create_session` with:
 - `relationship: "independent"`,
 - `workspace`: the project folder (your working directory),
 - `worktree: false`,
-- **no `model`**. A created chat then runs your model, and the owner can
-  change it in that chat's window (untested guess). Naming a model can move
-  the chat to another provider, where the organizer cannot see it.
+- **no `model`**. A created chat runs your model. The tool takes the model
+  picker's names, and naming one can move the chat to another provider,
+  where the organizer cannot see it. Every relay chat runs on Opus 5.5: a
+  hook blocks `create_session` while your last reply ran on another model
+  (ask the owner to switch your window to Opus 5.5; right after a switch,
+  the first try is still blocked once: try again), and an `Agent` call (a
+  subagent) without `model: "opus"`; a fork runs your model and needs none.
+  The board warns the owner when a relay chat's reply ran on another model.
 
 The prompt starts with the header, then: the step prompt; "Read
 `.claude/agent-organizer/phase-rules.md`, `.claude/agent-organizer/relay-protocol.md`

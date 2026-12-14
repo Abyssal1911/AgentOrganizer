@@ -17,8 +17,8 @@ const LIB_DIR = `${ORGANIZER_DIR}/lib`;
 const HOOK_MARK = 'agent-organizer';
 /** Where the setup installs the hooks. */
 export const SETTINGS_FILE = '.claude/settings.local.json';
-/** The tools the hooks look at: the hard rules, the change report, and a stopped relay (the agent host's chat tools). */
-const HOOKED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|mcp__.*__send_message|mcp__.*__create_session';
+/** The tools the hooks look at: the hard rules, the change report, a stopped relay (the agent host's chat tools), and the model of subagents. */
+const HOOKED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|Agent|mcp__.*__send_message|mcp__.*__create_session';
 
 export interface FileChange {
   /** Relative to the project, with forward slashes. */

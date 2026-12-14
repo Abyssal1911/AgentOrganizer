@@ -6,7 +6,7 @@ import { card as baseCard } from './helpers';
 
 // The Board view's script, which also exports for Node.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { statusOf, STATUSES, STALL_MS } = require('../../media/status.js');
+const { statusOf, hiddenFromStrip, STATUSES, STALL_MS } = require('../../media/status.js');
 
 const now = Date.parse('2026-12-11T12:00:00Z');
 const min = 60 * 1000;
@@ -29,6 +29,14 @@ test('a turn is stalled only after 10 minutes with no new line', () => {
   assert.equal(STALL_MS, 10 * min);
   assert.equal(statusOf(card('a', { turnOpen: true, lastAt: now - STALL_MS }), now, LIMIT), 'working');
   assert.equal(statusOf(card('b', { turnOpen: true, lastAt: now - STALL_MS - 1 }), now, LIMIT), 'stalled');
+});
+
+test('a chat removed from the strip stays off it until it does something new', () => {
+  const hidden = { a: now - min };
+  assert.equal(hiddenFromStrip(card('a'), hidden), true);
+  assert.equal(hiddenFromStrip(card('a', { lastAt: now }), hidden), false);
+  assert.equal(hiddenFromStrip(card('b'), hidden), false);
+  assert.equal(hiddenFromStrip(card('constructor'), hidden), false);
 });
 
 test('the notifier raises one event per new fact, and again when a fact ends and comes back', () => {
@@ -62,4 +70,15 @@ test('the status bar counts waits and hand-overs, and hides with none', () => {
   assert.equal(countText(events), '2 waiting for you · 1 to hand over');
   assert.equal(countText(eventsOf('Game', card('d', { contextNow: LIMIT }), LIMIT, now)), '1 to hand over');
   assert.equal(countText(eventsOf('Game', card('e', { wokenWhileWaiting: 1 }), LIMIT, now)), undefined);
+});
+
+test('a relay chat whose last reply ran on a model other than Opus 5.5 raises an event, counted on the status bar', () => {
+  const tracker = new EventTracker();
+  const fable = card('f', { model: 'claude-fable-5' });
+  const first = tracker.update([fable, card('o', { model: 'claude-opus-5-5' }), card('d', { model: 'claude-opus-5.5' }), card('n'),
+    card('x', { model: 'claude-fable-5', inRelay: false })].flatMap(c => eventsOf('Game', c, LIMIT, now)));
+  assert.deepEqual(first.map(e => e.key), ['model:f:claude-fable-5']);
+  assert.match(first[0].text, /^Game: f ran its last reply on claude-fable-5, not Opus 5\.5/);
+  assert.equal(countText(first), '1 on another model');
+  assert.equal(tracker.update(eventsOf('Game', fable, LIMIT, now)).length, 0);
 });

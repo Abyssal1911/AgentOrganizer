@@ -393,3 +393,92 @@ button:hover {
   white-space: normal;
   font-size: 0.85em;
 }
+
+/* Folding a status group to one row, or a phase to its head and role headings */
+
+button.fold {
+  flex-shrink: 0;
+  background: none;
+  color: var(--vscode-foreground);
+  padding: 0 2px;
+  width: 1.4em;
+}
+
+button.fold:hover {
+  background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+
+.status-group.folded {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.status-group.folded > * {
+  flex-shrink: 0;
+}
+
+/* The × that removes a chat from the status strip, shown on hover */
+
+.status-item {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+button.status-remove {
+  display: none;
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 13px;
+  text-align: center;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+
+button.status-remove:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.status-item:hover .status-remove, .status-item:focus-within .status-remove {
+  display: block;
+}
+
+/* The pin on an unsorted card, shown on hover and kept while pinned */
+
+.card.pinnable {
+  position: relative;
+}
+
+.card.pinnable .title {
+  padding-right: 18px;
+}
+
+button.pin {
+  display: none;
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 0 2px;
+  background: none;
+  font-size: 0.9em;
+  opacity: 0.6;
+}
+
+button.pin:hover {
+  opacity: 1;
+  background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+
+.card.pinnable:hover .pin, .card.pinnable:focus-within .pin, .card.pinned .pin {
+  display: block;
+}
+
+.card.pinned .pin {
+  opacity: 1;
+}

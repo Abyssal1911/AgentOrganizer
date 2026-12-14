@@ -139,8 +139,14 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
     return `Blocked by the Agent Organizer: ${stopped.reason} The relay is stopped for the owner: stop for the owner as `
       + '.claude/agent-organizer/relay-protocol.md says. The owner resumes the relay from the Agent Organizer board.';
   }
-  const reason = capBlock(chat, input, project, stateDir) ?? statementBlock(chat, input, project)
-    ?? guard(guardContext(chat, input, project), input.tool_name, input.tool_input ?? {});
+  const ctx = guardContext(chat, input, project);
+  if (/(^|__)create_session$/.test(input.tool_name)) {
+    // Claude Code saves this call only after the hook, so this reads the previous call's model.
+    const log = new ChatLog(input.transcript_path, input.session_id);
+    log.update();
+    ctx.model = log.stats.model;
+  }
+  const reason = capBlock(chat, input, project, stateDir) ?? statementBlock(chat, input, project) ?? guard(ctx, input.tool_name, input.tool_input ?? {});
   if (!reason && SHELL_TOOLS.has(input.tool_name)) {
     saveSnapshot(stateDir, snapshotFile(input, stateDir), snapshot(project, chat.role !== 'developer'));
   }
