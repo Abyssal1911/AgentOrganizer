@@ -13,7 +13,7 @@ export const AGENT_MODEL = 'opus';
 
 /** Project paths no role writes: the organizer's hooks and texts, and git's own files. */
 const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.git(\/|$)/];
-/** The organizer's state in the scratch folder, which the hooks read: the relay stop, the context exemptions. */
+/** The organizer's state in the scratch folder, which the hooks read, such as the relay stop. */
 const STATE_FILE = /^relay-[\w-]*\.json$/i;
 
 /** Words that run the command after them: VAR=x, env, sudo, xargs, and shell keywords. */

@@ -2,6 +2,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChatCard } from '../src/board';
 import { eventsOf } from '../src/events';
+import { DEFAULT_LIMITS } from '../src/relay/limits';
 import { RelayLog } from '../src/relay/messages';
 import { awaitingReplies, noReplyAlerts } from '../src/relay/replies';
 import { RelayEntry } from '../src/relay/view';
@@ -13,7 +14,6 @@ const { statusOf } = require('../../media/status.js');
 const min = 60 * 1000;
 const t0 = Date.parse('2026-12-11T12:00:00Z');
 const NO_REPLY = 10 * min;
-const LIMIT = 250000;
 
 const card = (id: string, role: ChatCard['role'], extra: Partial<ChatCard> = {}) => baseCard(id, { title: `Z2 ${id}`, role, phase: 'Z2', lastAt: t0, ...extra });
 
@@ -94,12 +94,12 @@ test('a message sent while its sender waits for the owner needs no reply', () =>
 
 test('the strip, the notifier and the phase show a missing reply only after the no-reply time', () => {
   const dir = card('director', 'director', { awaitingReply: { since: t0, from: 'Z2 developer' } });
-  assert.equal(statusOf(dir, t0 + NO_REPLY, LIMIT, NO_REPLY), 'idle');
-  assert.equal(statusOf(dir, t0 + NO_REPLY + 1, LIMIT, NO_REPLY), 'noreply');
-  assert.equal(statusOf({ ...dir, waitingForOwner: true }, t0 + NO_REPLY + 1, LIMIT, NO_REPLY), 'waiting');
+  assert.equal(statusOf(dir, t0 + NO_REPLY, DEFAULT_LIMITS, NO_REPLY), 'idle');
+  assert.equal(statusOf(dir, t0 + NO_REPLY + 1, DEFAULT_LIMITS, NO_REPLY), 'noreply');
+  assert.equal(statusOf({ ...dir, waitingForOwner: true }, t0 + NO_REPLY + 1, DEFAULT_LIMITS, NO_REPLY), 'waiting');
 
-  assert.equal(eventsOf('Game', dir, LIMIT, t0 + NO_REPLY, NO_REPLY).length, 0);
-  const [event] = eventsOf('Game', dir, LIMIT, t0 + NO_REPLY + 1, NO_REPLY);
+  assert.equal(eventsOf('Game', dir, DEFAULT_LIMITS, t0 + NO_REPLY, NO_REPLY).length, 0);
+  const [event] = eventsOf('Game', dir, DEFAULT_LIMITS, t0 + NO_REPLY + 1, NO_REPLY);
   assert.equal(event.kind, 'noreply');
   assert.equal(event.text, 'Game: Z2 director has not answered Z2 developer for 10 minutes.');
 

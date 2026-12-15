@@ -78,7 +78,7 @@ function header(/** @type {any} */ board) {
   legend.append(
     dot('ok'), ` under ${tokens(state.warnTokens)}  `,
     dot('warn'), ` ${tokens(state.warnTokens)}+  `,
-    dot('limit'), ` ${tokens(state.limitTokens)}+ hand over to a fresh chat`,
+    dot('limit'), ` hand over to a fresh chat: director ${tokens(state.limits.director)}+, developer ${tokens(state.limits.developer)}+, auditor ${tokens(state.limits.auditor)}+`,
   );
 
   const tools = el('div', 'actions');
@@ -123,7 +123,7 @@ function statusStrip(/** @type {any} */ board) {
     return strip;
   }
   for (const s of STATUSES) {
-    const group = cards.filter(c => statusOf(c, now, state.limitTokens, state.noReplyMs) === s.key);
+    const group = cards.filter(c => statusOf(c, now, state.limits, state.noReplyMs) === s.key);
     if (!group.length) {
       continue;
     }
@@ -207,7 +207,8 @@ function phaseSection(/** @type {any} */ phase) {
 }
 
 function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {string[] | undefined} */ links) {
-  const level = c.contextNow >= state.limitTokens ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
+  const limit = limitOf(c, state.limits);
+  const level = c.contextNow >= limit ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
   const box = el('div', `card ${level}${c.archived ? ' archived' : ''}`);
   box.append(...cardHead(c, number));
 
@@ -236,9 +237,6 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     waiting.title = 'This chat asked you a question. Open it and answer there.';
     meta.append(waiting);
   }
-  if (c.exempt) {
-    meta.append(exemptChip(c.exempt));
-  }
   if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
     const alert = el('span', 'chip alert', 'edited the project');
     alert.title = `A ${c.role} should change nothing in the project.`;
@@ -248,9 +246,9 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
 
   const bar = el('div', 'bar');
   const fill = el('div', 'fill');
-  fill.style.width = `${Math.min(100, (100 * c.contextNow) / state.limitTokens)}%`;
+  fill.style.width = `${Math.min(100, (100 * c.contextNow) / limit)}%`;
   bar.append(fill);
-  bar.title = `${c.contextNow.toLocaleString()} tokens now, of ${state.limitTokens.toLocaleString()}`;
+  bar.title = `${c.contextNow.toLocaleString()} tokens now, of ${limit.toLocaleString()}`;
   box.append(bar);
 
   const nums = el('div', 'nums muted',
@@ -310,14 +308,6 @@ function cardHead(/** @type {any} */ c, /** @type {string} */ number) {
   const task = el('div', 'task muted', c.task.line);
   task.title = c.task.full;
   return [title, task];
-}
-
-/** A developer the director let work past the size limit, with what it last told the director. */
-function exemptChip(/** @type {{since: number, statement?: string | null}} */ exempt) {
-  const chip = el('span', exempt.statement === null || exempt.statement === 'can hand over' ? 'chip alert' : 'chip', 'exempt');
-  const said = exempt.statement === undefined ? 'no message to the director since' : exempt.statement === null ? 'its last message to the director does not say' : exempt.statement;
-  chip.title = `The director let this chat work past the size limit, at ${new Date(exempt.since).toLocaleTimeString()}. Still needed? ${said}.`;
-  return chip;
 }
 
 /** Counts down the 5-minute prompt cache from the chat's last model call, then shows it cold. */

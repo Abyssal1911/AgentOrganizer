@@ -74,12 +74,17 @@
         "agentOrganizer.limitTokens": {
           "type": "number",
           "default": 250000,
-          "description": "Chat size in tokens at which a chat turns red. Relay chats past it are told to hand over to a fresh chat."
+          "description": "Hand-over limit of developers, and of chats outside a relay: the chat size in tokens at which a chat turns red. Relay chats past it are told to hand over to a fresh chat, and again at each further 100k."
         },
-        "agentOrganizer.exemptCapTokens": {
+        "agentOrganizer.directorLimitTokens": {
           "type": "number",
-          "default": 500000,
-          "description": "Hard cap on a relay chat's size in tokens: past it the chat is told to hand over, even with a context exemption, and may then only hand over."
+          "default": 150000,
+          "description": "Hand-over limit of relay directors, in tokens: lower than a developer's, since a director waits most and every wait past 5 minutes re-reads its whole chat."
+        },
+        "agentOrganizer.auditorLimitTokens": {
+          "type": "number",
+          "default": 250000,
+          "description": "Hand-over limit of relay auditors, in tokens."
         },
         "agentOrganizer.noReplyMinutes": {
           "type": "number",

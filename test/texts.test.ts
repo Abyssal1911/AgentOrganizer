@@ -32,9 +32,8 @@ test('each role reads no more than its word budget before it works', () => {
   }
 });
 
-test('the texts carry no exemption statement and no hand-over limit number', () => {
+test('the texts carry no hand-over limit number', () => {
   for (const name of fs.readdirSync(templates)) {
-    assert.doesNotMatch(text(name), /Context exemption: (still needed|can hand over|not needed)/, name);
     assert.doesNotMatch(text(name), /\b\d{3}(k|,000) tokens\b/, name);
   }
 });

@@ -1,6 +1,36 @@
 import type { ChatCard, PhaseGroup } from '../board';
 import { stepBase } from '../classify';
 
+/** The size in tokens at which a chat of each role is told to hand over. */
+export interface HandoverLimits {
+  director: number;
+  developer: number;
+  auditor: number;
+}
+
+/** The only copy of the defaults in code; package.json repeats them for the Settings page (a test keeps the two equal). */
+export const DEFAULT_LIMITS: HandoverLimits = { director: 150000, developer: 250000, auditor: 250000 };
+
+/** The setting of each role's limit; the developer's is the general one, for chats outside a role too. */
+const LIMIT_SETTINGS: Record<keyof HandoverLimits, string> = { director: 'directorLimitTokens', developer: 'limitTokens', auditor: 'auditorLimitTokens' };
+
+/** Past its limit, a chat is told again at each further this many tokens. */
+export const REMIND_TOKENS = 100000;
+
+/** The owner's hand-over limits, from the settings. */
+export function handoverLimits(config: { get<T>(key: string, fallback: T): T }): HandoverLimits {
+  const limits = { ...DEFAULT_LIMITS };
+  for (const role of Object.keys(limits) as (keyof HandoverLimits)[]) {
+    limits[role] = config.get<number>(LIMIT_SETTINGS[role], DEFAULT_LIMITS[role]);
+  }
+  return limits;
+}
+
+/** A chat's hand-over limit by its role; a chat outside a role gets the developer's. */
+export function limitFor(limits: HandoverLimits, role: string | undefined): number {
+  return role === 'director' || role === 'auditor' ? limits[role] : limits.developer;
+}
+
 /** The caps a phase runs under: the charter's, else the owner's settings. */
 export interface Caps {
   /** None when the charter says "Time cap: none". */

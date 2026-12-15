@@ -81,7 +81,9 @@ The chats are billed to your GitHub plan, and run only while VS Code is open.
    - Two hooks in `.claude/settings.local.json`, shown to you before they are
      installed. In relay chats they block git push, merge, rebase, clean,
      reset --hard and branch deletion, and project edits by the director or
-     auditor; and they tell a chat past `limitTokens` to hand over. Your other
+     auditor; and they tell a chat past its hand-over limit to hand over
+     (`directorLimitTokens`, 150k; `limitTokens` for developers, 250k;
+     `auditorLimitTokens`, 250k), and again at each further 100k. Your other
      chats are not affected. The hooks need Node.js on your PATH.
 
    It also lists lines in the project's rules and memory notes that make the

@@ -8,7 +8,7 @@ import { mergeBranch, MergeOffer, mergeProposal, proposalStamp } from './merge';
 import { Notifier } from './notify';
 import { handoverPrompt } from './relay/hooks';
 import { hookHealth, ORGANIZER_DIR } from './relay/install';
-import { Resume } from './relay/limits';
+import { handoverLimits, limitFor, Resume } from './relay/limits';
 import { RelaySettings } from './relay/view';
 import { listedProjects } from './store';
 import { VsCodeChat, VsCodeTitles } from './titles';
@@ -136,7 +136,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       projects: [...this.watches.values()].map(w => ({ path: w.project.path, label: w.project.label })),
       selected: selected?.project.path,
       setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
-      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens, settings.capTokens),
+      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limits),
       merge: selected && this.offer(selected.project.path),
       view: (selected && this.ctx.globalState.get<Record<string, BoardView>>(VIEW_KEY, {})[selected.project.path.toLowerCase()]) ?? NO_VIEW,
       warnTokens: config.get<number>('warnTokens', 150000),
@@ -312,7 +312,7 @@ ${plan.message}
   }
 
   private async copyHandover(card: ChatCard): Promise<void> {
-    const limit = vscode.workspace.getConfiguration('agentOrganizer').get<number>('limitTokens', 250000);
+    const limit = limitFor(handoverLimits(vscode.workspace.getConfiguration('agentOrganizer')), card.role);
     await vscode.env.clipboard.writeText(handoverPrompt(card.inRelay, card.contextNow, limit));
     void vscode.window.showInformationMessage(`Hand-over prompt copied. Paste it into "${card.title}".`);
   }
@@ -391,8 +391,7 @@ function html(webview: vscode.Webview, media: vscode.Uri): string {
 
 function relaySettings(config: vscode.WorkspaceConfiguration): RelaySettings {
   return {
-    limitTokens: config.get<number>('limitTokens', 250000),
-    capTokens: config.get<number>('exemptCapTokens', 500000),
+    limits: handoverLimits(config),
     noReplyMs: config.get<number>('noReplyMinutes', 10) * 60000,
     stepHours: config.get<number>('stepHours', 3),
     stepsPerRun: config.get<number>('stepsPerRun', 3),

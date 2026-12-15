@@ -2,6 +2,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { handoverLimits } from './limits';
 import { excludeHandoffFromGit } from './phase';
 import { projectSlug } from '../store';
 import { Conflict, FileChange, hookCommands, hookLibrary, ruleConflicts, ruleFiles, SETTINGS_FILE as SETTINGS, templateChanges, withHooks, writeChanges } from './install';
@@ -70,8 +71,8 @@ async function installHooks(project: string): Promise<string> {
     }
   }
   const config = vscode.workspace.getConfiguration('agentOrganizer');
-  const limit = config.get<number>('limitTokens', 250000);
-  const commands = hookCommands(project, limit, config.get<number>('exemptCapTokens', 500000));
+  const limits = handoverLimits(config);
+  const commands = hookCommands(project, limits);
   const next = withHooks(current, commands);
   if (JSON.stringify(next) === JSON.stringify(current)) {
     return 'Hooks: already installed.';
@@ -81,8 +82,8 @@ async function installHooks(project: string): Promise<string> {
     {
       modal: true,
       detail: `Before every tool call (${commands.pre}):\nin relay chats, blocks git push, pull, merge, rebase, clean, reset --hard, branch deletion, checkout -- . and restore ., edits of the organizer, git's files and other phases' handoff, and project edits by the director or auditor; while the relay is stopped for you (a time or cost cap), the director's messages to other chats.\n\n`
-        + `After every tool call (${commands.post}):\ntells a relay chat what its shell call changed that its role may not change, and, once, that the relay is stopped for you.\n\n`
-        + `When a chat stops (${commands.stop}):\ntells a relay chat past ${Math.round(limit / 1000)}k tokens, once, to hand over, and again past the hard cap, context exemption or not.\n\n`
+        + `After every tool call (${commands.post}):\ntells a relay chat, once, that the relay is stopped for you.\n\n`
+        + `When a chat stops (${commands.stop}):\ntells a relay chat past its hand-over limit (director ${limits.director / 1000}k, developer ${limits.developer / 1000}k, auditor ${limits.auditor / 1000}k tokens) to hand over, and again at each further 100k.\n\n`
         + 'Your other chats and the rest of the file are left as they are.',
     },
     'Install',

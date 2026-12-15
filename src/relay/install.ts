@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { HandoverLimits } from './limits';
 
 /**
  * What "Set up project for phase relay" puts into a project, without the UI:
@@ -17,7 +18,7 @@ const LIB_DIR = `${ORGANIZER_DIR}/lib`;
 const HOOK_MARK = 'agent-organizer';
 /** Where the setup installs the hooks. */
 export const SETTINGS_FILE = '.claude/settings.local.json';
-/** The tools the hooks look at: the hard rules, the change report, a stopped relay (the agent host's chat tools), and the model of subagents. */
+/** The tools the hooks look at: the hard rules, a stopped relay (the agent host's chat tools), and the model of subagents. */
 const HOOKED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|Agent|mcp__.*__send_message|mcp__.*__create_session';
 
 export interface FileChange {
@@ -67,9 +68,9 @@ export function hookLibrary(srcRoot: string, project: string): FileChange[] {
 }
 
 /** The hook commands for a project; forward slashes work in every shell Claude Code uses. */
-export function hookCommands(project: string, limitTokens: number, capTokens: number): { pre: string; post: string; stop: string } {
+export function hookCommands(project: string, limits: HandoverLimits): { pre: string; post: string; stop: string } {
   const script = path.join(project, LIB_DIR, 'relay', 'hooks.js').replace(/\\/g, '/');
-  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${limitTokens} ${capTokens}` };
+  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${Object.entries(limits).map(([role, n]) => `${role}=${n}`).join(' ')}` };
 }
 
 /** A settings hook entry the organizer installed. */
@@ -104,7 +105,7 @@ export interface HookHealth {
  * write now. A hook that fails to start lets every call through without a
  * word to the owner, so the board shows this instead.
  */
-export function hookHealth(srcRoot: string, project: string, limitTokens: number, capTokens: number): HookHealth {
+export function hookHealth(srcRoot: string, project: string, limits: HandoverLimits): HookHealth {
   if (!fs.existsSync(path.join(project, ORGANIZER_DIR))) {
     return { state: 'none', text: '' };
   }
@@ -119,7 +120,7 @@ export function hookHealth(srcRoot: string, project: string, limitTokens: number
     return { state: 'missing', text: 'Hooks missing: the relay\'s rules are not enforced. Run "Update relay files".' };
   }
   const stale = hookLibrary(srcRoot, project).some(c => c.state !== 'same')
-    || JSON.stringify(withHooks(settings, hookCommands(project, limitTokens, capTokens))) !== JSON.stringify(settings);
+    || JSON.stringify(withHooks(settings, hookCommands(project, limits))) !== JSON.stringify(settings);
   return stale
     ? { state: 'stale', text: 'Hooks out of date: they run an older version of the organizer\'s rules. Run "Update relay files".' }
     : { state: 'ok', text: 'Hooks up to date.' };

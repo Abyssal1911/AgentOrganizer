@@ -6,9 +6,8 @@ import { phaseFolder } from './phase';
 import { clip, Task, taskOf } from '../task';
 import { ChatStats } from '../transcripts';
 import { RelayMessage } from './messages';
-import { Caps, relayLimits, Resume, StepClock } from './limits';
+import { Caps, HandoverLimits, limitFor, relayLimits, Resume, StepClock } from './limits';
 import { awaitingReplies, noReplyAlerts } from './replies';
-import { exemptions } from './exempt';
 
 /** A relay message placed on the board: its phase and both ends. */
 export interface RelayEntry {
@@ -80,9 +79,7 @@ export interface RelayView {
 
 /** The owner's settings the relay view applies. */
 export interface RelaySettings {
-  limitTokens: number;
-  /** The hard cap: past it a chat hands over, context exemption or not. */
-  capTokens: number;
+  limits: HandoverLimits;
   noReplyMs: number;
   stepHours: number;
   stepsPerRun: number;
@@ -172,7 +169,6 @@ export function relayViews(
     }
     const cards = Object.values(group.columns).flat();
     awaitingReplies(cards, mine);
-    exemptions(cards, mine);
     for (const director of group.columns.director) {
       director.task = charter.goal ?? director.task;
     }
@@ -214,7 +210,7 @@ export function relayViews(
   return views;
 }
 
-function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], { limitTokens, capTokens }: RelaySettings, now: number): Alert[] {
+function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, steps: RelayView['steps'], { limits }: RelaySettings, now: number): Alert[] {
   const out: Alert[] = [];
   if (entries.length && charter.status !== 'approved') {
     out.push({ level: 'stop', text: `Chats are messaging each other, but the charter is ${charter.status === 'missing' ? 'missing' : 'not marked approved'}.` });
@@ -227,14 +223,7 @@ function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, step
     if (c.wokenWhileWaiting) {
       out.push({ level: 'warn', text: `${c.title} got ${c.wokenWhileWaiting} chat message(s) while waiting for you; check it did not act on them.` });
     }
-    if (c.exempt?.statement === null) {
-      out.push({ level: 'warn', text: `${c.title} holds a context exemption, but its last message to the director does not say whether it still needs it.` });
-    } else if (c.exempt?.statement === 'can hand over') {
-      out.push({ level: 'warn', text: `${c.title} says it can hand over; the director should end its context exemption.` });
-    }
-    if (c.exempt && c.contextNow > capTokens) {
-      out.push({ level: 'warn', text: `${c.title} is past the hard cap (${Math.round(c.contextNow / 1000)}k), exemption or not; it should hand over.` });
-    } else if (!c.exempt && c.contextNow >= limitTokens) {
+    if (c.contextNow >= limitFor(limits, c.role)) {
       out.push({ level: 'warn', text: `${c.title} is past the size limit (${Math.round(c.contextNow / 1000)}k); it should hand over.` });
     }
   }

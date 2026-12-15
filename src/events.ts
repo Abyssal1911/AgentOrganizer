@@ -1,5 +1,6 @@
 import { ChatCard, PhaseGroup } from './board';
 import { isRelayModel } from './relay/guard';
+import { HandoverLimits, limitFor } from './relay/limits';
 
 /** Chats quiet for longer than this raise nothing: an abandoned question from last week is not news. */
 const RECENT_MS = 24 * 3600 * 1000;
@@ -15,7 +16,7 @@ export interface Event {
 }
 
 /** What a chat raises now, with the project's name in front. */
-export function eventsOf(project: string, c: ChatCard, limitTokens: number, now: number, noReplyMs = NO_REPLY_MS): Event[] {
+export function eventsOf(project: string, c: ChatCard, limits: HandoverLimits, now: number, noReplyMs = NO_REPLY_MS): Event[] {
   if (now - (c.lastAt ?? 0) >= RECENT_MS) {
     return [];
   }
@@ -28,7 +29,7 @@ export function eventsOf(project: string, c: ChatCard, limitTokens: number, now:
   if (unanswered) {
     out.push({ key: `noreply:${c.id}:${c.awaitingReply!.since}`, card: c, kind: 'noreply', text: `${project}: ${unanswered}` });
   }
-  if (c.inRelay && c.contextNow >= limitTokens) {
+  if (c.inRelay && c.contextNow >= limitFor(limits, c.role)) {
     out.push({ key: `handover:${c.id}`, card: c, kind: 'handover', text: `${name} is past the size limit (${Math.round(c.contextNow / 1000)}k) and should hand over.` });
   }
   if (c.inRelay && c.model && !isRelayModel(c.model)) {

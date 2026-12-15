@@ -80,8 +80,8 @@ test('no role writes the organizer, git or another phase', () => {
     ]) {
       assert.match(guard({ role, ...base }, 'Write', { file_path: file }) ?? '', /Blocked/, `${role} ${file}`);
     }
-    // The organizer's state in the scratch folder: the relay stop and the context exemptions.
-    for (const file of ['relay-exempt.json', 'Relay-Stop.json']) {
+    // The organizer's state in the scratch folder, such as the relay stop.
+    for (const file of ['relay-tests.json', 'Relay-Stop.json']) {
       assert.match(guard({ role, ...base }, 'Edit', { file_path: path.join(base.scratch, file) }) ?? '', /Blocked/, `${role} ${file}`);
     }
   }
