@@ -8,8 +8,9 @@ import { mergeBranch, MergeOffer, mergeProposal, proposalStamp } from './merge';
 import { Notifier } from './notify';
 import { handoverPrompt } from './relay/hooks';
 import { hookHealth, ORGANIZER_DIR } from './relay/install';
-import { Resume } from './relay/limits';
+import { handoverLimits, limitFor, Resume } from './relay/limits';
 import { RelaySettings } from './relay/view';
+import { timerPrompt, wakePrompt } from './runs';
 import { listedProjects } from './store';
 import { VsCodeChat, VsCodeTitles } from './titles';
 import { ProjectWatch } from './watch';
@@ -29,6 +30,7 @@ type FromWebview =
   | { type: 'ready' | 'setupRelay' | 'copyDirectorPrompt' | 'openSettings' | 'merge' }
   | { type: 'project'; path: string }
   | { type: 'copy' | 'open' | 'edit' | 'copyHandover'; id: string }
+  | { type: 'copyWake'; id: string; taskId: string }
   | { type: 'openFile'; file: string }
   | { type: 'resume'; phase: string }
   | ViewChange;
@@ -36,16 +38,18 @@ type FromWebview =
 type ViewChange =
   | { type: 'fold'; key: string; folded: boolean }
   | { type: 'hide'; id: string; lastAt: number }
-  | { type: 'pin'; id: string; pinned: boolean };
+  | { type: 'pin'; id: string; pinned: boolean }
+  | { type: 'expand'; id: string; expanded: boolean };
 
-/** Status groups and phases folded ("status:handover", "phase:Z3"), chats removed from the status strip with their last activity then, and pinned unsorted chats, oldest pin first. */
+/** Status groups and phases folded ("status:handover", "phase:Z3"), chats removed from the status strip with their last activity then, pinned unsorted chats, oldest pin first, and archived chats whose card the owner expanded. */
 interface BoardView {
   folded: string[];
   hidden: Record<string, number>;
   pinned: string[];
+  expanded: string[];
 }
 
-const NO_VIEW: BoardView = { folded: [], hidden: {}, pinned: [] };
+const NO_VIEW: BoardView = { folded: [], hidden: {}, pinned: [], expanded: [] };
 
 /**
  * The Board view. Every listed project is read in the background, so the
@@ -136,9 +140,9 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       projects: [...this.watches.values()].map(w => ({ path: w.project.path, label: w.project.label })),
       selected: selected?.project.path,
       setUp: !!selected && fs.existsSync(path.join(selected.project.path, ORGANIZER_DIR, 'director.md')),
-      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limitTokens, settings.capTokens),
+      hooks: selected && hookHealth(this.ctx.asAbsolutePath(path.join('out', 'src')), selected.project.path, settings.limits),
       merge: selected && this.offer(selected.project.path),
-      view: (selected && this.ctx.globalState.get<Record<string, BoardView>>(VIEW_KEY, {})[selected.project.path.toLowerCase()]) ?? NO_VIEW,
+      view: this.savedView(selected),
       warnTokens: config.get<number>('warnTokens', 150000),
       ...settings,
     });
@@ -193,6 +197,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       case 'fold':
       case 'hide':
       case 'pin':
+      case 'expand':
         await this.changeView(selected, m);
         return;
     }
@@ -220,6 +225,16 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       case 'copyHandover':
         await this.copyHandover(card);
         return;
+      case 'copyWake': {
+        // A run's alert names its task; a timer's names none.
+        const run = card.runs.find(r => r.taskId === m.taskId);
+        const text = run ? wakePrompt(run) : card.wakeup && timerPrompt(card.wakeup);
+        if (text) {
+          await vscode.env.clipboard.writeText(text);
+          void vscode.window.showInformationMessage(`Wake prompt copied. Paste it into "${card.title}".`);
+        }
+        return;
+      }
       case 'edit':
         await this.edit(card, selected.store.stats().find(s => s.id === card.id)?.firstPrompt ?? '');
         return;
@@ -287,32 +302,40 @@ ${plan.message}
       + 'Tell the director in its chat that it may go on.');
   }
 
-  /** Folds, removals from the status strip and pins on the selected project's board; chats gone from the project are dropped. */
+  /** The selected project's saved view; one saved before v0.9.1 has no expanded cards. */
+  private savedView(selected: ProjectWatch | undefined): BoardView {
+    const saved = selected && this.ctx.globalState.get<Record<string, BoardView>>(VIEW_KEY, {})[selected.project.path.toLowerCase()];
+    return { ...NO_VIEW, ...saved };
+  }
+
+  /** Folds, removals from the status strip, pins and expanded cards on the selected project's board; chats gone from the project are dropped. */
   private async changeView(selected: ProjectWatch | undefined, m: ViewChange): Promise<void> {
     if (!selected) {
       return;
     }
     const all = { ...this.ctx.globalState.get<Record<string, BoardView>>(VIEW_KEY, {}) };
-    const key = selected.project.path.toLowerCase();
-    const old = all[key] ?? NO_VIEW;
+    const old = this.savedView(selected);
     const ids = new Set(selected.cards().map(c => c.id));
     const folded = old.folded.filter(k => m.type !== 'fold' || k !== m.key);
     const hidden = Object.fromEntries(Object.entries(old.hidden).filter(([id]) => ids.has(id)));
     const pinned = old.pinned.filter(id => ids.has(id) && (m.type !== 'pin' || id !== m.id));
+    const expanded = old.expanded.filter(id => ids.has(id) && (m.type !== 'expand' || id !== m.id));
     if (m.type === 'fold' && m.folded) {
       folded.push(m.key);
     } else if (m.type === 'hide' && ids.has(m.id)) {
       hidden[m.id] = m.lastAt;
     } else if (m.type === 'pin' && m.pinned && ids.has(m.id)) {
       pinned.push(m.id);
+    } else if (m.type === 'expand' && m.expanded && ids.has(m.id)) {
+      expanded.push(m.id);
     }
-    all[key] = { folded, hidden, pinned };
+    all[selected.project.path.toLowerCase()] = { folded, hidden, pinned, expanded };
     await this.ctx.globalState.update(VIEW_KEY, all);
     this.render();
   }
 
   private async copyHandover(card: ChatCard): Promise<void> {
-    const limit = vscode.workspace.getConfiguration('agentOrganizer').get<number>('limitTokens', 250000);
+    const limit = limitFor(handoverLimits(vscode.workspace.getConfiguration('agentOrganizer')), card.role);
     await vscode.env.clipboard.writeText(handoverPrompt(card.inRelay, card.contextNow, limit));
     void vscode.window.showInformationMessage(`Hand-over prompt copied. Paste it into "${card.title}".`);
   }
@@ -383,6 +406,7 @@ function html(webview: vscode.Webview, media: vscode.Uri): string {
 <div id="app"><p class="muted">Reading chats...</p></div>
 <script nonce="${nonce}" src="${uri('common.js')}"></script>
 <script nonce="${nonce}" src="${uri('status.js')}"></script>
+<script nonce="${nonce}" src="${uri('runs.js')}"></script>
 <script nonce="${nonce}" src="${uri('relay.js')}"></script>
 <script nonce="${nonce}" src="${uri('board.js')}"></script>
 </body>
@@ -391,8 +415,7 @@ function html(webview: vscode.Webview, media: vscode.Uri): string {
 
 function relaySettings(config: vscode.WorkspaceConfiguration): RelaySettings {
   return {
-    limitTokens: config.get<number>('limitTokens', 250000),
-    capTokens: config.get<number>('exemptCapTokens', 500000),
+    limits: handoverLimits(config),
     noReplyMs: config.get<number>('noReplyMinutes', 10) * 60000,
     stepHours: config.get<number>('stepHours', 3),
     stepsPerRun: config.get<number>('stepsPerRun', 3),

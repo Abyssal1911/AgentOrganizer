@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import { Board, buildBoard, Override } from './board';
+import { readHistory } from './relay/hold';
 import { mirror } from './relay/mirror';
 import { Resume } from './relay/limits';
-import { exemptState, writeExempt } from './relay/exempt';
 import { writeStop } from './relay/phase';
 import { readCharter, relayEntries, RelaySettings, relayViews } from './relay/view';
 import { Project, ProjectStore } from './store';
@@ -23,7 +23,7 @@ export class ProjectWatch {
       return false;
     }
     const stats = this.store.stats();
-    this.board = buildBoard(stats, titles, overrides);
+    this.board = buildBoard(stats, titles, overrides, readHistory(this.project.path));
     const entries = relayEntries(this.board, stats);
     let files = new Map<string, string>();
     try {
@@ -38,8 +38,6 @@ export class ProjectWatch {
       try {
         // The hooks of the phase's chats read it: the director may not go on; every chat is told once.
         writeStop(this.project.path, group.name, view?.stop && view.clock ? { step: view.clock.step, reason: view.stop } : undefined);
-        // The Stop hook reads it: the developers the director exempted from the hand-over limit.
-        writeExempt(this.project.path, group.name, exemptState(Object.values(group.columns).flat()));
       } catch (e) {
         void vscode.window.setStatusBarMessage(`Agent Organizer: could not record the relay state of ${group.name} (${e instanceof Error ? e.message : String(e)})`, 10000);
       }

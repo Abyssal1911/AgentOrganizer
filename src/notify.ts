@@ -27,7 +27,7 @@ export class Notifier implements vscode.Disposable {
   update(projects: Watched[], settings: RelaySettings, now = Date.now()): void {
     const events = projects.flatMap(p => [
       ...stopEvents(p.label, p.phases, now),
-      ...p.cards.flatMap(c => eventsOf(p.label, c, settings.limitTokens, now, settings.noReplyMs)),
+      ...p.cards.flatMap(c => eventsOf(p.label, c, settings.limits, now, settings.noReplyMs)),
     ]);
     for (const e of this.tracker.update(events)) {
       void this.notify(e);

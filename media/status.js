@@ -7,21 +7,26 @@ const STALL_MS = 10 * 60 * 1000;
 const STATUSES = [
   { key: 'waiting', label: 'Waiting for you', hint: 'The chat asked you something. Open it and answer there.' },
   { key: 'noreply', label: 'No reply', hint: 'A chat sent this one a relay message, and it ended its turn without answering. Open it and check.' },
-  { key: 'handover', label: 'Needs hand-over', hint: 'Past the size limit, and not exempted by the director (or says it can hand over). Copy the hand-over prompt and paste it into the chat.' },
+  { key: 'handover', label: 'Needs hand-over', hint: 'Past the hand-over limit of its role (lower for a director). Copy the hand-over prompt and paste it into the chat.' },
   { key: 'working', label: 'Working', hint: 'Mid-turn: thinking, or running a tool.' },
   { key: 'stalled', label: 'Stalled?', hint: 'Mid-turn, but nothing new for 10 minutes: a long command, or a tool waiting for your approval in the chat.' },
   { key: 'idle', label: 'Idle', hint: 'Turn finished; nothing pending.' },
 ];
 
+/** A chat's hand-over limit by its role; a chat outside a role gets the developer's (limits.ts, limitFor). */
+function limitOf(/** @type {any} */ c, /** @type {{director: number, developer: number, auditor: number}} */ limits) {
+  return c.role === 'director' || c.role === 'auditor' ? limits[c.role] : limits.developer;
+}
+
 /** The strip group of a chat card. */
-function statusOf(/** @type {any} */ c, /** @type {number} */ now, /** @type {number} */ limitTokens, /** @type {number} */ noReplyMs) {
+function statusOf(/** @type {any} */ c, /** @type {number} */ now, /** @type {{director: number, developer: number, auditor: number}} */ limits, /** @type {number} */ noReplyMs) {
   if (c.waitingForOwner) {
     return 'waiting';
   }
   if (c.awaitingReply && now - c.awaitingReply.since > noReplyMs) {
     return 'noreply';
   }
-  if (c.contextNow >= limitTokens && (!c.exempt || c.exempt.statement === 'can hand over')) {
+  if (c.contextNow >= limitOf(c, limits)) {
     return 'handover';
   }
   if (c.turnOpen) {

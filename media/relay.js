@@ -1,9 +1,6 @@
 // @ts-check
 // The phase relay's part of the Board view: charter, alerts, steps and the message timeline.
 
-/** Phases whose message timeline the owner opened, kept across redraws. */
-const openTimelines = new Set();
-
 function relaySection(/** @type {any} */ phase) {
   const relay = phase.relay;
   const box = el('div', 'relay');
@@ -14,22 +11,25 @@ function relaySection(/** @type {any} */ phase) {
   if (relay.charter.status !== 'missing') {
     head.append(button('Open charter', () => vscode.postMessage({ type: 'openFile', file: relay.charter.file })));
   }
+  const chips = foldable('head-chips', `chips:${phase.name}`, 'Steps and limits');
   for (const s of relay.steps) {
     const step = el('span', 'chip', `${s.title}: ${s.sent} sent`);
     step.title = `Plans and reports this developer sent the director. The charter allows ${relay.charter.rounds} review rounds for each plan and report.`;
-    head.append(step);
+    chips.append(step);
   }
-  head.append(...limitChips(phase));
+  chips.append(...limitChips(phase));
+  head.append(chips);
   box.append(head);
-  for (const a of relay.alerts) {
+  const alerts = relay.alerts.map((/** @type {any} */ a) => {
     const alert = el('div', `relay-alert ${a.level}`, a.text);
     if (a.resumable) {
       const resume = button('Resume relay', () => vscode.postMessage({ type: 'resume', phase: phase.name }));
       resume.title = 'Lets the current step go on: it gets a fresh time cap and may finish over the cost cap. The next step is checked again. Then tell the director in its chat.';
       alert.append(' ', resume);
     }
-    box.append(alert);
-  }
+    return alert;
+  });
+  box.append(...alertSections(phase.name, alerts));
   if (relay.lines.length) {
     box.append(timeline(phase.name, relay.lines));
   }
@@ -60,10 +60,7 @@ function limitChips(/** @type {any} */ phase) {
 
 /** Who sent what to whom, oldest first; a line opens its mirrored copy. */
 function timeline(/** @type {string} */ phase, /** @type {any[]} */ lines) {
-  const details = /** @type {HTMLDetailsElement} */ (el('details', 'timeline'));
-  details.open = openTimelines.has(phase);
-  details.addEventListener('toggle', () => (details.open ? openTimelines.add(phase) : openTimelines.delete(phase)));
-  details.append(el('summary', '', `Messages (${lines.length})`));
+  const details = foldable('timeline', `timeline:${phase}`, `Messages (${lines.length})`);
   for (const l of lines) {
     const row = el('div', `relay-line${l.cancelled ? ' cancelled' : ''}${l.file ? ' link' : ''}`);
     row.append(

@@ -2,9 +2,9 @@ import { detect, parseHeader, phaseOf, Role } from './classify';
 import { chatIdOf } from './relay/messages';
 import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
-import type { Exemption } from './relay/exempt';
 import type { RelayView } from './relay/view';
 import { Changes, ChatStats } from './transcripts';
+import { Completed, estimate, Run, Wakeup } from './runs';
 import { clip, Task } from './task';
 
 export interface Override {
@@ -29,6 +29,8 @@ export interface ChatCard {
   phaseGuessed: boolean;
   overridden: boolean;
   archived: boolean;
+  /** A director or auditor changed project files outside its phase's handoff folder (any file, with no phase). */
+  editedProject: boolean;
   /** The first message carries a relay tag: the chat is part of a phase relay. */
   inRelay: boolean;
   /** Asked the owner (in a relay, or with the question tool) and has no answer yet. */
@@ -36,8 +38,6 @@ export interface ChatCard {
   wokenWhileWaiting: number;
   /** A relay message to this chat is unanswered, and the chat ended its turn: since when, and from whom. */
   awaitingReply?: { since: number; from: string };
-  /** The director let this developer work past the hand-over limit. */
-  exempt?: Exemption;
   /** Mid-turn: working, or a tool waits for approval. */
   turnOpen: boolean;
   /** The chat's turns: the step clock counts the time some chat of the phase is busy. */
@@ -56,7 +56,19 @@ export interface ChatCard {
   totals: Usage;
   costUsd: number;
   changes: Changes;
+  /** Background runs going on, or stopped with the chat silent since, with their usual minutes. */
+  runs: CardRun[];
+  /** A timer wake-up not yet seen to fire. */
+  wakeup?: Wakeup;
 }
+
+export interface CardRun extends Run {
+  minutes: number;
+  source: 'named' | 'usual' | 'default';
+}
+
+/** A chat that writes this long after a stopped notice has taken it in. */
+const STOPPED_SEEN_MS = 60000;
 
 export type Column = 'director' | 'developer' | 'auditor';
 export const COLUMNS: Column[] = ['director', 'developer', 'auditor'];
@@ -82,8 +94,9 @@ export function buildBoard(
   chats: ChatStats[],
   titles: Map<string, VsCodeChat>,
   overrides: Record<string, Override>,
+  history: Completed[] = [],
 ): Board {
-  const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id]));
+  const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id], history));
   guessPhases(cards);
   nameCards(cards, titles);
 
@@ -122,11 +135,12 @@ export function buildBoard(
   };
 }
 
-function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined): ChatCard {
+function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined, history: Completed[]): ChatCard {
   // A tag in the first message places the chat; else the tag it checked in with; else its opening words.
   const opening = detect(s.firstPrompt);
   const found = opening.tagged || !s.checkIn ? opening : detect(s.checkIn);
   const role = o?.role ?? found.role;
+  const phase = o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined);
   return {
     id: s.id,
     title: firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
@@ -134,10 +148,11 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     role,
     step: s.stepStarts.at(-1)?.step ?? found.step,
     stepStarts: s.stepStarts,
-    phase: o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined),
+    phase,
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
     archived: vs?.archived ?? false,
+    editedProject: (role === 'director' || role === 'auditor') && s.changes.byFile.some(f => !f.file.startsWith(`handoff/${phase}/`)),
     inRelay: !!found.tagged,
     waitingForOwner: s.waitingForOwner || s.askingOwner,
     wokenWhileWaiting: s.wokenWhileWaiting,
@@ -155,7 +170,15 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     totals: s.totals,
     costUsd: s.costUsd,
     changes: s.changes,
+    // Only relay chats are held, so only theirs are listed (owner's answer, B1c).
+    runs: found.tagged ? s.runs.filter(r => shownRun(r, s.lastAt ?? 0)).map(r => ({ ...r, ...estimate(r, history) })) : [],
+    wakeup: found.tagged ? s.wakeup : undefined,
   };
+}
+
+/** A run is shown while it goes on, and once stopped until the chat writes again (it has seen the notice by then). */
+function shownRun(r: Run, lastAt: number): boolean {
+  return r.endedAt === undefined || ((r.status === 'stopped' || r.status === 'killed') && lastAt <= r.endedAt + STOPPED_SEEN_MS);
 }
 
 /**

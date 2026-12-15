@@ -116,3 +116,13 @@ test('a step equal to its phase is no step, in a relay or not', () => {
     new Map([['u1', { title: 'Vehicle driving implementation', titleSource: 'auto', archived: false }]]), {});
   assert.equal(board.phases[0].columns.developer[0].title, 'Vehicle driving implementation');
 });
+
+test('"edited the project": a director\'s or auditor\'s writes under its own handoff/<phase>/ do not count, any other write does', () => {
+  const edits = (...files: string[]) => ({ added: files.length, removed: 0, files: files.length, byFile: files.map(file => ({ file, added: 1, removed: 0 })) });
+  const card = (firstPrompt: string, ...files: string[]) =>
+    buildBoard([baseChat('c', firstPrompt, { changes: edits(...files) })], new Map(), {}).phases[0].columns;
+  assert.equal(card('[B1 director]\nYou are the director', 'handoff/B1/charter.md', 'handoff/B1/notes.md').director[0].editedProject, false);
+  assert.equal(card('[B1 director]\nYou are the director', 'handoff/B1/charter.md', 'src/x.ts').director[0].editedProject, true);
+  assert.equal(card('[B1 director → auditor 1] reply-to: x\nAudit 1', 'handoff/B2/audit-1.md').auditor[0].editedProject, true);
+  assert.equal(card('[B1 director → developer B1e] reply-to: x\nStep B1e', 'src/x.ts').developer[0].editedProject, false, 'a developer edits the project by design');
+});

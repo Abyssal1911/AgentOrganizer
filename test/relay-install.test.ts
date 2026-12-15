@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { hookCommands, hookHealth, hookLibrary, ruleConflicts, templateChanges, withHooks, writeChanges } from '../src/relay/install';
+import { DEFAULT_LIMITS } from '../src/relay/limits';
 
 const root = path.join(__dirname, '..', '..');
 
@@ -36,7 +37,7 @@ test('the copied hook script runs on its own inside the project', () => {
 
     const transcript = path.join(project, 't.jsonl');
     fs.writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: '[T1 director → developer] reply-to: x\nStep T1a' } }) + '\n');
-    const script = hookCommands(project, 250000, 500000).pre.match(/"([^"]+)"/)![1];
+    const script = hookCommands(project, DEFAULT_LIMITS).pre.match(/"([^"]+)"/)![1];
     const run = spawnSync(process.execPath, [script, 'pre'], {
       input: JSON.stringify({ session_id: 's', transcript_path: transcript, tool_name: 'Bash', tool_input: { command: 'git merge z2' } }),
       env: { ...process.env, CLAUDE_PROJECT_DIR: project, TEMP: project, TMP: project, TMPDIR: project },
@@ -50,8 +51,8 @@ test('the copied hook script runs on its own inside the project', () => {
 });
 
 test('the hooks join the settings without disturbing the rest', () => {
-  const commands = hookCommands(path.resolve('/work/game'), 200000, 500000);
-  assert.match(commands.stop, /\.claude\/agent-organizer\/lib\/relay\/hooks\.js" stop 200000 500000$/);
+  const commands = hookCommands(path.resolve('/work/game'), { director: 100000, developer: 200000, auditor: 300000 });
+  assert.match(commands.stop, /\.claude\/agent-organizer\/lib\/relay\/hooks\.js" stop director=100000 developer=200000 auditor=300000$/);
   const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'node lint.js' }] };
   const old = { matcher: 'Bash', hooks: [{ type: 'command', command: 'node "/old/.claude/agent-organizer/lib/relay/hooks.js" pre' }] };
   const settings = { permissions: { allow: ['Bash(dotnet test:*)'] }, hooks: { PreToolUse: [mine, old], SessionStart: [mine] } };
@@ -62,6 +63,8 @@ test('the hooks join the settings without disturbing the rest', () => {
   assert.deepEqual(next.hooks.PreToolUse[0], mine);
   assert.equal(next.hooks.PreToolUse[1].hooks[0].command, commands.pre);
   assert.equal(next.hooks.Stop[0].hooks[0].command, commands.stop);
+  // The Stop hook waits up to 240 s while a chat's run goes on: its timeout is above that (probe B1c).
+  assert.equal(next.hooks.Stop[0].hooks[0].timeout, 300);
   assert.equal(next.hooks.PostToolUse.length, 1);
   assert.equal(next.hooks.PostToolUse[0].hooks[0].command, commands.post);
   // Both tool hooks see the shell, the edit tools, the agent host's chat tools (named mcp__host__..., probe A2c 4) and subagents.
@@ -99,35 +102,34 @@ test('hook health: missing, stale or up to date, against the extension\'s own co
   const settingsFile = path.join(project, '.claude', 'settings.local.json');
   const writeSettings = (s: object) => fs.writeFileSync(settingsFile, JSON.stringify(s));
   try {
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'none');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'none');
     writeChanges(project, templateChanges(path.join(root, 'templates'), project));
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'missing');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'missing');
 
     writeChanges(project, hookLibrary(src, project));
-    const current = withHooks({ permissions: { allow: ['Bash(npm test)'] } }, hookCommands(project, 250000, 500000));
+    const current = withHooks({ permissions: { allow: ['Bash(npm test)'] } }, hookCommands(project, DEFAULT_LIMITS));
     writeSettings(current);
-    assert.deepEqual(hookHealth(src, project, 250000, 500000), { state: 'ok', text: 'Hooks up to date.' });
+    assert.deepEqual(hookHealth(src, project, DEFAULT_LIMITS), { state: 'ok', text: 'Hooks up to date.' });
 
     // v0.6.0's settings: no PostToolUse hook.
     const { PostToolUse, ...old } = current.hooks;
     assert.ok(PostToolUse);
     writeSettings({ ...current, hooks: old });
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'stale');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale');
     writeSettings(current);
-    assert.equal(hookHealth(src, project, 300000, 500000).state, 'stale', 'the size limit changed since setup');
-    assert.equal(hookHealth(src, project, 250000, 600000).state, 'stale', 'the hard cap changed since setup');
+    assert.equal(hookHealth(src, project, { ...DEFAULT_LIMITS, director: 120000 }).state, 'stale', 'a hand-over limit changed since setup');
 
     fs.appendFileSync(path.join(project, '.claude/agent-organizer/lib/relay/guard.js'), '\n// older copy\n');
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'stale');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale');
     writeChanges(project, hookLibrary(src, project));
     fs.rmSync(path.join(project, '.claude/agent-organizer/lib/relay/hooks.js'));
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'missing');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'missing');
 
     writeChanges(project, hookLibrary(src, project));
     writeSettings({ permissions: {} });
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'missing');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'missing');
     fs.writeFileSync(settingsFile, '{ not json');
-    assert.equal(hookHealth(src, project, 250000, 500000).state, 'missing');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'missing');
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
   }

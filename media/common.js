@@ -39,6 +39,32 @@ function el(/** @type {string} */ tag, cls = '', text = '') {
   return node;
 }
 
+/** Sections the owner opened or closed against how they start, kept across redraws. */
+const toggled = new Set();
+
+/** A section the owner opens and closes; it starts as `startOpen` says until the owner flips it. */
+function foldable(/** @type {string} */ cls, /** @type {string} */ key, /** @type {string} */ label, startOpen = false) {
+  const details = /** @type {HTMLDetailsElement} */ (el('details', cls));
+  details.open = startOpen !== toggled.has(key);
+  details.addEventListener('toggle', () => (details.open !== startOpen ? toggled.add(key) : toggled.delete(key)));
+  details.append(el('summary', '', label));
+  return details;
+}
+
+/** Alert lines in two sections: the red ones, which need the owner, open; the yellow ones closed. */
+function alertSections(/** @type {string} */ key, /** @type {HTMLElement[]} */ alerts) {
+  const sections = [];
+  for (const [level, label, open] of /** @type {[string, string, boolean][]} */ ([['stop', 'Needs you', true], ['warn', 'Warnings', false]])) {
+    const mine = alerts.filter(a => a.classList.contains(level));
+    if (mine.length) {
+      const section = foldable(`alerts ${level}`, `${key}:${level}`, `${label} (${mine.length})`, open);
+      section.append(...mine);
+      sections.push(section);
+    }
+  }
+  return sections;
+}
+
 function button(/** @type {string} */ label, /** @type {() => void} */ onClick) {
   const b = el('button', '', label);
   b.addEventListener('click', onClick);

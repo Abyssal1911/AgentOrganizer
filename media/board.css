@@ -101,6 +101,19 @@ body {
   opacity: 0.6;
 }
 
+/* An archived card's quiet second line: lines changed, Open chat and, on the right, cost. */
+.archived-row {
+  align-items: center;
+}
+
+.archived-row .nums {
+  margin-top: 0;
+}
+
+.archived-row .cost {
+  margin-left: auto;
+}
+
 .title {
   font-weight: 600;
   white-space: nowrap;
@@ -233,6 +246,28 @@ button:hover {
   font-size: 1.3em;
   font-weight: 600;
   max-width: 100%;
+}
+
+/* Running list: background runs and timers, with their expected finish */
+
+.running-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-left: 4px solid var(--status-color);
+  --status-color: var(--vscode-charts-blue);
+}
+
+.running-label {
+  font-weight: 600;
+}
+
+.running-row.alert {
+  --status-color: var(--vscode-charts-red);
+  background: color-mix(in srgb, var(--vscode-charts-red) 18%, transparent);
 }
 
 /* Status strip: where each recent chat stands */

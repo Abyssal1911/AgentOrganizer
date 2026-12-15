@@ -36,7 +36,7 @@ function render() {
     return;
   }
   const { board } = state;
-  root.append(header(board), statusStrip(board));
+  root.append(header(board), runningList(board), statusStrip(board));
   if (!board.phases.length && !board.unsorted.length) {
     root.append(el('p', 'muted', 'No chats found for this project.'));
   }
@@ -78,7 +78,7 @@ function header(/** @type {any} */ board) {
   legend.append(
     dot('ok'), ` under ${tokens(state.warnTokens)}  `,
     dot('warn'), ` ${tokens(state.warnTokens)}+  `,
-    dot('limit'), ` ${tokens(state.limitTokens)}+ hand over to a fresh chat`,
+    dot('limit'), ` hand over to a fresh chat: director ${tokens(state.limits.director)}+, developer ${tokens(state.limits.developer)}+, auditor ${tokens(state.limits.auditor)}+`,
   );
 
   const tools = el('div', 'actions');
@@ -98,22 +98,72 @@ function header(/** @type {any} */ board) {
     tools.append(merge);
   }
   bar.append(titleRow, legend, tools);
+  const alerts = [];
   if (state.hooks?.state === 'missing' || state.hooks?.state === 'stale') {
     const hooks = el('div', `relay-alert ${state.hooks.state === 'missing' ? 'stop' : 'warn'}`, state.hooks.text);
     hooks.title = "The hooks enforce the relay's hard rules in its chats. A hook that cannot run lets every call through silently.";
-    bar.append(hooks);
+    alerts.push(hooks);
   }
   if (state.merge?.refused) {
-    bar.append(el('div', 'relay-alert warn', state.merge.refused));
+    alerts.push(el('div', 'relay-alert warn', state.merge.refused));
   }
+  bar.append(...alertSections('top', alerts));
   return bar;
+}
+
+/** Background runs and timer wake-ups of the last day, with their expected finish; one that needs the owner is an alert. */
+function runningList(/** @type {any} */ board) {
+  const now = Date.now();
+  const rows = [];
+  for (const c of liveCards(board)) {
+    for (const r of c.runs.filter((/** @type {any} */ r) => now - r.startedAt < RECENT_MS)) {
+      const alert = runAlert(r, now);
+      const finish = `started ${time(r.startedAt)}, done about ${time(r.startedAt + r.minutes * 60000)} (${r.source} ${r.minutes} min)`;
+      rows.push(runRow(c, r.label || r.command, alert ? `${RUN_ALERTS[alert]}; ${finish}` : finish, alert, r.taskId));
+    }
+    if (c.wakeup && now - c.wakeup.due < RECENT_MS) {
+      const alert = timerAlert(c.wakeup, now);
+      rows.push(runRow(c, 'Wake-up', alert ? `missed: due ${time(c.wakeup.due)}, and the chat was released` : `due ${time(c.wakeup.due)}`, alert, ''));
+    }
+  }
+  if (!rows.length) {
+    return el('span');
+  }
+  const section = foldable('running', 'running', `Running (${rows.length})`, true);
+  section.append(...rows);
+  return section;
+}
+
+/** Every card on the board but the archived: an archived chat is finished. */
+function liveCards(/** @type {any} */ board) {
+  return [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())].filter(c => !c.archived);
+}
+
+const RUN_ALERTS = { late: 'past its expected finish', stopped: 'stopped when the chat was released' };
+
+/** One run or timer: its chat (click to open), what runs, and when it should end; an alert offers the wake prompt. */
+function runRow(/** @type {any} */ c, /** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ alert, /** @type {string} */ taskId) {
+  const row = el('div', `running-row${alert ? ' alert' : ''}`);
+  const pill = button(c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
+  pill.className = 'status-pill';
+  pill.title = 'Open chat';
+  row.append(pill, el('span', 'running-label', label), el('span', 'muted', text));
+  if (alert) {
+    const wake = button('Copy wake prompt', () => vscode.postMessage({ type: 'copyWake', id: c.id, taskId }));
+    wake.title = 'Copies a prompt that tells the chat what happened to its run or timer. Open the chat and paste it there.';
+    row.append(button('Open chat', () => vscode.postMessage({ type: 'open', id: c.id })), wake);
+  }
+  return row;
+}
+
+function time(/** @type {number} */ at) {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 /** Where every recently active chat stands, most urgent first; chats the owner removed stay off until they do something new. */
 function statusStrip(/** @type {any} */ board) {
   const now = Date.now();
-  const recent = [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]
-    .filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
+  const recent = liveCards(board).filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
   const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden));
   const strip = el('div', 'status');
   if (!cards.length) {
@@ -123,7 +173,7 @@ function statusStrip(/** @type {any} */ board) {
     return strip;
   }
   for (const s of STATUSES) {
-    const group = cards.filter(c => statusOf(c, now, state.limitTokens, state.noReplyMs) === s.key);
+    const group = cards.filter(c => statusOf(c, now, state.limits, state.noReplyMs) === s.key);
     if (!group.length) {
       continue;
     }
@@ -207,8 +257,12 @@ function phaseSection(/** @type {any} */ phase) {
 }
 
 function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {string[] | undefined} */ links) {
-  const level = c.contextNow >= state.limitTokens ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
+  const limit = limitOf(c, state.limits);
+  const level = c.contextNow >= limit ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
   const box = el('div', `card ${level}${c.archived ? ' archived' : ''}`);
+  if (c.archived && !state.view.expanded.includes(c.id)) {
+    return archivedCard(box, c, number);
+  }
   box.append(...cardHead(c, number));
 
   const meta = el('div', 'meta');
@@ -236,21 +290,18 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     waiting.title = 'This chat asked you a question. Open it and answer there.';
     meta.append(waiting);
   }
-  if (c.exempt) {
-    meta.append(exemptChip(c.exempt));
-  }
-  if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
+  if (c.editedProject) {
     const alert = el('span', 'chip alert', 'edited the project');
-    alert.title = `A ${c.role} should change nothing in the project.`;
+    alert.title = `A ${c.role} should change nothing in the project outside handoff/${c.phase}/.`;
     meta.append(alert);
   }
   box.append(meta);
 
   const bar = el('div', 'bar');
   const fill = el('div', 'fill');
-  fill.style.width = `${Math.min(100, (100 * c.contextNow) / state.limitTokens)}%`;
+  fill.style.width = `${Math.min(100, (100 * c.contextNow) / limit)}%`;
   bar.append(fill);
-  bar.title = `${c.contextNow.toLocaleString()} tokens now, of ${state.limitTokens.toLocaleString()}`;
+  bar.title = `${c.contextNow.toLocaleString()} tokens now, of ${limit.toLocaleString()}`;
   box.append(bar);
 
   const nums = el('div', 'nums muted',
@@ -274,7 +325,7 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   const actions = el('div', 'actions');
   actions.append(
     button('Copy last reply', () => vscode.postMessage({ type: 'copy', id: c.id })),
-    button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id })),
+    openButton(c),
     button('Edit', () => vscode.postMessage({ type: 'edit', id: c.id })),
   );
   if (level === 'limit') {
@@ -286,6 +337,33 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   }
   box.append(actions);
   return box;
+}
+
+/** An archived chat's card, shrunk to its name and, quietly beneath, lines changed, Open chat and cost; its arrow expands it. */
+function archivedCard(/** @type {HTMLElement} */ box, /** @type {any} */ c, /** @type {string} */ number) {
+  const row = el('div', 'actions archived-row');
+  if (c.changes.files) {
+    const changes = el('span', 'nums');
+    changes.append(changesHover(c.changes));
+    row.append(changes);
+  }
+  row.append(openButton(c), el('span', 'nums muted cost', `≈ ${money(c.costUsd)}`));
+  box.append(cardHead(c, number)[0], row);
+  return box;
+}
+
+/** Opens the chat in VS Code, or shows its last reply when it has no VS Code chat. */
+function openButton(/** @type {any} */ c) {
+  return button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id }));
+}
+
+/** The arrow on an archived chat's card: expands it to the full card, or shrinks it again; kept across restarts. */
+function expandToggle(/** @type {any} */ c) {
+  const expanded = state.view.expanded.includes(c.id);
+  const toggle = button(expanded ? '▾' : '▸', () => vscode.postMessage({ type: 'expand', id: c.id, expanded: !expanded }));
+  toggle.className = 'fold';
+  toggle.title = expanded ? 'Shrink: this chat is archived' : 'Expand to the full card';
+  return toggle;
 }
 
 /** An unsorted chat's card, with a pin on hover: pinned cards lead the list, oldest pin first. */
@@ -303,6 +381,9 @@ function unsortedCard(/** @type {any} */ c, /** @type {boolean} */ pinned) {
 /** The card's title and, beneath it, its task in less than a sentence; none when the chat gave no task. */
 function cardHead(/** @type {any} */ c, /** @type {string} */ number) {
   const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
+  if (c.archived) {
+    title.prepend(expandToggle(c));
+  }
   title.title = c.vscodeTitle ? `${c.title}\nIn VS Code's chat list: ${c.vscodeTitle}` : c.title;
   if (!c.task) {
     return [title];
@@ -310,14 +391,6 @@ function cardHead(/** @type {any} */ c, /** @type {string} */ number) {
   const task = el('div', 'task muted', c.task.line);
   task.title = c.task.full;
   return [title, task];
-}
-
-/** A developer the director let work past the size limit, with what it last told the director. */
-function exemptChip(/** @type {{since: number, statement?: string | null}} */ exempt) {
-  const chip = el('span', exempt.statement === null || exempt.statement === 'can hand over' ? 'chip alert' : 'chip', 'exempt');
-  const said = exempt.statement === undefined ? 'no message to the director since' : exempt.statement === null ? 'its last message to the director does not say' : exempt.statement;
-  chip.title = `The director let this chat work past the size limit, at ${new Date(exempt.since).toLocaleTimeString()}. Still needed? ${said}.`;
-  return chip;
 }
 
 /** Counts down the 5-minute prompt cache from the chat's last model call, then shows it cold. */
