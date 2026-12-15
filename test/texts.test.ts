@@ -55,6 +55,8 @@ test('the formats the board reads are still taught', () => {
     ['phase-rules.md', /in the background/],
     ['phase-rules.md', /never (wait|sleep)/],
     ['phase-rules.md', /~10 min/],
+    // B1d: the director archives finished chats; hooks cannot call the host's tools.
+    ['director.md', /`archive_chat`/],
   ];
   for (const [name, format] of taught) {
     assert.match(text(name), format, name);
