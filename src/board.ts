@@ -4,6 +4,7 @@ import { Usage } from './pricing';
 import { VsCodeChat } from './titles';
 import type { RelayView } from './relay/view';
 import { Changes, ChatStats } from './transcripts';
+import { Completed, estimate, Run, Wakeup } from './runs';
 import { clip, Task } from './task';
 
 export interface Override {
@@ -53,7 +54,19 @@ export interface ChatCard {
   totals: Usage;
   costUsd: number;
   changes: Changes;
+  /** Background runs going on, or stopped with the chat silent since, with their usual minutes. */
+  runs: CardRun[];
+  /** A timer wake-up not yet seen to fire. */
+  wakeup?: Wakeup;
 }
+
+export interface CardRun extends Run {
+  minutes: number;
+  source: 'named' | 'usual' | 'default';
+}
+
+/** A chat that writes this long after a stopped notice has taken it in. */
+const STOPPED_SEEN_MS = 60000;
 
 export type Column = 'director' | 'developer' | 'auditor';
 export const COLUMNS: Column[] = ['director', 'developer', 'auditor'];
@@ -79,8 +92,9 @@ export function buildBoard(
   chats: ChatStats[],
   titles: Map<string, VsCodeChat>,
   overrides: Record<string, Override>,
+  history: Completed[] = [],
 ): Board {
-  const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id]));
+  const cards = chats.filter(c => c.firstPrompt || c.calls).map(c => toCard(c, titles.get(c.id), overrides[c.id], history));
   guessPhases(cards);
   nameCards(cards, titles);
 
@@ -119,7 +133,7 @@ export function buildBoard(
   };
 }
 
-function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined): ChatCard {
+function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined, history: Completed[]): ChatCard {
   // A tag in the first message places the chat; else the tag it checked in with; else its opening words.
   const opening = detect(s.firstPrompt);
   const found = opening.tagged || !s.checkIn ? opening : detect(s.checkIn);
@@ -152,7 +166,15 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     totals: s.totals,
     costUsd: s.costUsd,
     changes: s.changes,
+    // Only relay chats are held, so only theirs are listed (owner's answer, B1c).
+    runs: found.tagged ? s.runs.filter(r => shownRun(r, s.lastAt ?? 0)).map(r => ({ ...r, ...estimate(r, history) })) : [],
+    wakeup: found.tagged ? s.wakeup : undefined,
   };
+}
+
+/** A run is shown while it goes on, and once stopped until the chat writes again (it has seen the notice by then). */
+function shownRun(r: Run, lastAt: number): boolean {
+  return r.endedAt === undefined || ((r.status === 'stopped' || r.status === 'killed') && lastAt <= r.endedAt + STOPPED_SEEN_MS);
 }
 
 /**

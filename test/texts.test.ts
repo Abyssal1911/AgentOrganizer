@@ -51,6 +51,10 @@ test('the formats the board reads are still taught', () => {
     ['director.md', /"What to audit"/],
     ['auditor.md', /`\[<phase> auditor <n> → director\] reply-to: <your chat link>`/],
     ['phase-rules.md', /push, pull, merge, rebase/],
+    // B1c: tests run in the background with their usual minutes named, never waited out with sleep.
+    ['phase-rules.md', /in the background/],
+    ['phase-rules.md', /never (wait|sleep)/],
+    ['phase-rules.md', /~10 min/],
   ];
   for (const [name, format] of taught) {
     assert.match(text(name), format, name);

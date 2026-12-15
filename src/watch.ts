@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { Board, buildBoard, Override } from './board';
+import { readHistory } from './relay/hold';
 import { mirror } from './relay/mirror';
 import { Resume } from './relay/limits';
 import { writeStop } from './relay/phase';
@@ -22,7 +23,7 @@ export class ProjectWatch {
       return false;
     }
     const stats = this.store.stats();
-    this.board = buildBoard(stats, titles, overrides);
+    this.board = buildBoard(stats, titles, overrides, readHistory(this.project.path));
     const entries = relayEntries(this.board, stats);
     let files = new Map<string, string>();
     try {

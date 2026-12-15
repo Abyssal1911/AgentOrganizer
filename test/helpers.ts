@@ -7,7 +7,7 @@ export function chat(id: string, firstPrompt: string, extra: Partial<ChatStats> 
   return {
     id, file: '', firstPrompt, firstAt: 0, lastAt: 0, calls: 1, contextNow: 0, contextPeak: 0,
     totals: zeroUsage(), costUsd: 1, lastReply: '', changes: noChanges(), relay: [], waitingForOwner: false, wokenWhileWaiting: 0,
-    turnOpen: false, askingOwner: false, checkIn: '', stepStarts: [], busy: [], ...extra,
+    turnOpen: false, askingOwner: false, checkIn: '', stepStarts: [], busy: [], runs: [], ...extra,
   };
 }
 
@@ -16,6 +16,6 @@ export function card(id: string, extra: Partial<ChatCard> = {}): ChatCard {
   return {
     id, title: id, role: 'developer', stepStarts: [], busy: [], phaseGuessed: false, overridden: false, archived: false, inRelay: true,
     waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, calls: 1, contextNow: 1000, contextPeak: 1000,
-    totals: zeroUsage(), costUsd: 0, changes: noChanges(), ...extra,
+    totals: zeroUsage(), costUsd: 0, changes: noChanges(), runs: [], ...extra,
   };
 }

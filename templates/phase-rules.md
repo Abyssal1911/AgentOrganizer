@@ -45,7 +45,8 @@ a plan, they win over the project's `CLAUDE.md`.
    --hard, clean, discard the tree with checkout or restore, or delete a
    branch.
 
-**Waits.** No call waits over 270 s (the cache lasts 5 minutes): run
-longer work in the background, checking it every 270 s at most, your turn
-kept open. Probes and throwaway copies go in the scratch folder,
-`agent-organizer/<project folder>/<phase>/` in the system's temp folder.
+**Waits.** No call waits over 270 s (the cache lasts 5 minutes). Start
+tests in the background, naming usual minutes ("Suite, ~10 min"),
+then end your turn; never sleep: a hook keeps you awake until they end.
+Probes and throwaway copies go in the scratch folder,
+`agent-organizer/<project folder>/<phase>/` in the temp folder.

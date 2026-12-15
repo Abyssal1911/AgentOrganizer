@@ -63,6 +63,8 @@ test('the hooks join the settings without disturbing the rest', () => {
   assert.deepEqual(next.hooks.PreToolUse[0], mine);
   assert.equal(next.hooks.PreToolUse[1].hooks[0].command, commands.pre);
   assert.equal(next.hooks.Stop[0].hooks[0].command, commands.stop);
+  // The Stop hook waits up to 240 s while a chat's run goes on: its timeout is above that (probe B1c).
+  assert.equal(next.hooks.Stop[0].hooks[0].timeout, 300);
   assert.equal(next.hooks.PostToolUse.length, 1);
   assert.equal(next.hooks.PostToolUse[0].hooks[0].command, commands.post);
   // Both tool hooks see the shell, the edit tools, the agent host's chat tools (named mcp__host__..., probe A2c 4) and subagents.

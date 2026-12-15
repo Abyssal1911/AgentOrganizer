@@ -7,6 +7,7 @@ import { JsonlTail } from '../jsonl';
 import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
 import { guard, GuardContext, isSuccessor } from './guard';
+import { hold, HOLD_WAIT, HoldOptions } from './hold';
 import { DEFAULT_LIMITS, HandoverLimits, limitFor, REMIND_TOKENS } from './limits';
 import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
 
@@ -16,7 +17,8 @@ import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
  *   pre          PreToolUse: the phase's hard rules (guard.ts) for relay chats.
  *   post         PostToolUse: tells each chat, once, that the relay stopped for the owner.
  *   stop director=<n> developer=<n> auditor=<n>  Stop: a relay chat past its role's
- *                hand-over limit is told to hand over, and again at each further 100k.
+ *                hand-over limit is told to hand over, and again at each further 100k;
+ *                first, a relay chat with a background run or timer pending is held awake (hold.ts).
  * A relay chat carries a relay tag in its first message, or checked in with
  * one at the start of a reply; the owner's other chats are left alone.
  */
@@ -196,6 +198,11 @@ export function stop(input: HookInput, limits: HandoverLimits, stateDir = STATE_
   return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn && isSuccessor(m.text, chat.role, chat.phase)) ? undefined : handoverPrompt(true, size, limit);
 }
 
+/** Only relay chats are held; the owner's own chats behave as before (owner's answer, B1c). */
+export async function holdRelayChat(input: HookInput, project: string, opts: HoldOptions = HOLD_WAIT, stateDir = STATE_DIR): Promise<string | undefined> {
+  return relayChat(input.transcript_path, stateDir) ? hold(input, project, opts) : undefined;
+}
+
 /** What a chat past the size limit is told: a relay chat hands over itself; any other writes a note for a fresh chat. */
 export function handoverPrompt(inRelay: boolean, size: number, limitTokens: number): string {
   const where = `This chat is at ${Math.round(size / 1000)}k tokens, past the ${Math.round(limitTokens / 1000)}k limit. `;
@@ -224,7 +231,7 @@ function main(): void {
   let raw = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', d => { raw += d; });
-  process.stdin.on('end', () => {
+  process.stdin.on('end', async () => {
     const [mode, ...args] = process.argv.slice(2);
     const input = JSON.parse(raw) as HookInput;
     if (mode === 'pre') {
@@ -240,7 +247,9 @@ function main(): void {
         process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }
     } else if (mode === 'stop') {
-      const reason = stop(input, limitArgs(args));
+      const project = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+      const held = await holdRelayChat(input, project);
+      const reason = held ? `Agent Organizer: ${held}` : stop(input, limitArgs(args));
       if (reason) {
         process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }

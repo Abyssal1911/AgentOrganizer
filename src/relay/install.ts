@@ -89,7 +89,8 @@ export function withHooks(settings: Record<string, any>, commands: ReturnType<ty
   };
   add('PreToolUse', { matcher: HOOKED_TOOLS, hooks: [{ type: 'command', command: commands.pre }] });
   add('PostToolUse', { matcher: HOOKED_TOOLS, hooks: [{ type: 'command', command: commands.post }] });
-  add('Stop', { hooks: [{ type: 'command', command: commands.stop }] });
+  // The hold waits up to 240 s (hold.ts): the timeout sits above it.
+  add('Stop', { hooks: [{ type: 'command', command: commands.stop, timeout: 300 }] });
   return { ...settings, hooks };
 }
 

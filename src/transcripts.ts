@@ -3,6 +3,7 @@ import { JsonlTail } from './jsonl';
 import { costOf, Usage, zeroUsage } from './pricing';
 import { parseHeader, promptStep, stepBase } from './classify';
 import { RelayLog, RelayMessage } from './relay/messages';
+import { Run, RunLog, Wakeup } from './runs';
 import { TurnState } from './turns';
 import { Task, taskOf } from './task';
 
@@ -53,6 +54,12 @@ export interface ChatStats {
   task?: Task;
   /** The chat's turns, oldest first; the open turn has no end yet. */
   busy: { from: number; to?: number }[];
+  /** Background commands the chat started, oldest first. */
+  runs: Run[];
+  /** A timer wake-up not yet due, or due with nothing written since. */
+  wakeup?: Wakeup;
+  /** The owner's latest Stop in this chat. */
+  interruptedAt?: number;
 }
 
 interface Call {
@@ -74,6 +81,7 @@ export class ChatLog {
   private fileEdits = new Map<string, FileEdit>();
   private relay: RelayLog;
   private turn = new TurnState();
+  private runs = new RunLog();
   readonly stats: ChatStats;
 
   constructor(readonly file: string, id: string) {
@@ -82,7 +90,7 @@ export class ChatLog {
     this.stats = {
       id, file, firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
       totals: zeroUsage(), costUsd: 0, lastReply: '', changes: noChanges(),
-      relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '', stepStarts: [], busy: [],
+      relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '', stepStarts: [], busy: [], runs: [],
     };
   }
 
@@ -115,6 +123,7 @@ export class ChatLog {
       this.stats.firstAt ??= at;
       this.stats.lastAt = Math.max(this.stats.lastAt ?? at, at);
     }
+    this.runs.row(r, at, r.type === 'user' ? promptText(r.message?.content) : '');
     if (r.type === 'user') {
       // A prompt or tool result: the next model call is sent right after it.
       this.lastInputAt = Number.isNaN(at) ? this.lastInputAt : at;
@@ -198,6 +207,7 @@ export class ChatLog {
     this.fileEdits.clear();
     this.relay = new RelayLog(this.stats.id);
     this.turn = new TurnState();
+    this.runs = new RunLog();
     Object.assign(this.stats, { firstPrompt: '', task: undefined, stepStarts: [], firstAt: undefined, lastAt: undefined, lastCallAt: undefined, model: undefined });
   }
 
@@ -227,6 +237,9 @@ export class ChatLog {
     s.askingOwner = this.turn.askingOwner;
     s.checkIn = this.turn.checkIn;
     s.busy = this.turn.busy;
+    s.runs = this.runs.runs;
+    s.wakeup = this.runs.wakeup;
+    s.interruptedAt = this.runs.interruptedAt;
     s.lastReply = this.replyParts.join('\n\n');
     const byFile = [...this.fileEdits.values()].sort((a, b) => b.added + b.removed - a.added - a.removed);
     s.changes = {

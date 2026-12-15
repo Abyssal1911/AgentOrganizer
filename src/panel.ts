@@ -10,6 +10,7 @@ import { handoverPrompt } from './relay/hooks';
 import { hookHealth, ORGANIZER_DIR } from './relay/install';
 import { handoverLimits, limitFor, Resume } from './relay/limits';
 import { RelaySettings } from './relay/view';
+import { timerPrompt, wakePrompt } from './runs';
 import { listedProjects } from './store';
 import { VsCodeChat, VsCodeTitles } from './titles';
 import { ProjectWatch } from './watch';
@@ -29,6 +30,7 @@ type FromWebview =
   | { type: 'ready' | 'setupRelay' | 'copyDirectorPrompt' | 'openSettings' | 'merge' }
   | { type: 'project'; path: string }
   | { type: 'copy' | 'open' | 'edit' | 'copyHandover'; id: string }
+  | { type: 'copyWake'; id: string; taskId: string }
   | { type: 'openFile'; file: string }
   | { type: 'resume'; phase: string }
   | ViewChange;
@@ -220,6 +222,16 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
       case 'copyHandover':
         await this.copyHandover(card);
         return;
+      case 'copyWake': {
+        // A run's alert names its task; a timer's names none.
+        const run = card.runs.find(r => r.taskId === m.taskId);
+        const text = run ? wakePrompt(run) : card.wakeup && timerPrompt(card.wakeup);
+        if (text) {
+          await vscode.env.clipboard.writeText(text);
+          void vscode.window.showInformationMessage(`Wake prompt copied. Paste it into "${card.title}".`);
+        }
+        return;
+      }
       case 'edit':
         await this.edit(card, selected.store.stats().find(s => s.id === card.id)?.firstPrompt ?? '');
         return;
@@ -383,6 +395,7 @@ function html(webview: vscode.Webview, media: vscode.Uri): string {
 <div id="app"><p class="muted">Reading chats...</p></div>
 <script nonce="${nonce}" src="${uri('common.js')}"></script>
 <script nonce="${nonce}" src="${uri('status.js')}"></script>
+<script nonce="${nonce}" src="${uri('runs.js')}"></script>
 <script nonce="${nonce}" src="${uri('relay.js')}"></script>
 <script nonce="${nonce}" src="${uri('board.js')}"></script>
 </body>

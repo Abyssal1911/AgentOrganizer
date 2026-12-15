@@ -235,6 +235,28 @@ button:hover {
   max-width: 100%;
 }
 
+/* Running list: background runs and timers, with their expected finish */
+
+.running-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-left: 4px solid var(--status-color);
+  --status-color: var(--vscode-charts-blue);
+}
+
+.running-label {
+  font-weight: 600;
+}
+
+.running-row.alert {
+  --status-color: var(--vscode-charts-red);
+  background: color-mix(in srgb, var(--vscode-charts-red) 18%, transparent);
+}
+
 /* Status strip: where each recent chat stands */
 
 .status {

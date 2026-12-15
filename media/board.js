@@ -36,7 +36,7 @@ function render() {
     return;
   }
   const { board } = state;
-  root.append(header(board), statusStrip(board));
+  root.append(header(board), runningList(board), statusStrip(board));
   if (!board.phases.length && !board.unsorted.length) {
     root.append(el('p', 'muted', 'No chats found for this project.'));
   }
@@ -107,6 +107,45 @@ function header(/** @type {any} */ board) {
     bar.append(el('div', 'relay-alert warn', state.merge.refused));
   }
   return bar;
+}
+
+/** Background runs and timer wake-ups of the last day, with their expected finish; one that needs the owner is an alert. */
+function runningList(/** @type {any} */ board) {
+  const now = Date.now();
+  const list = el('div', 'running');
+  for (const c of [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]) {
+    for (const r of c.runs.filter((/** @type {any} */ r) => now - r.startedAt < RECENT_MS)) {
+      const alert = runAlert(r, now);
+      const finish = `started ${time(r.startedAt)}, done about ${time(r.startedAt + r.minutes * 60000)} (${r.source} ${r.minutes} min)`;
+      list.append(runRow(c, r.label || r.command, alert ? `${RUN_ALERTS[alert]}; ${finish}` : finish, alert, r.taskId));
+    }
+    if (c.wakeup && now - c.wakeup.due < RECENT_MS) {
+      const alert = timerAlert(c.wakeup, now);
+      list.append(runRow(c, 'Wake-up', alert ? `missed: due ${time(c.wakeup.due)}, and the chat was released` : `due ${time(c.wakeup.due)}`, alert, ''));
+    }
+  }
+  return list.children.length ? list : el('span');
+}
+
+const RUN_ALERTS = { late: 'past its expected finish', stopped: 'stopped when the chat was released' };
+
+/** One run or timer: its chat (click to open), what runs, and when it should end; an alert offers the wake prompt. */
+function runRow(/** @type {any} */ c, /** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ alert, /** @type {string} */ taskId) {
+  const row = el('div', `running-row${alert ? ' alert' : ''}`);
+  const pill = button(c.title, () => vscode.postMessage({ type: 'open', id: c.id }));
+  pill.className = 'status-pill';
+  pill.title = 'Open chat';
+  row.append(pill, el('span', 'running-label', label), el('span', 'muted', text));
+  if (alert) {
+    const wake = button('Copy wake prompt', () => vscode.postMessage({ type: 'copyWake', id: c.id, taskId }));
+    wake.title = 'Copies a prompt that tells the chat what happened to its run or timer. Open the chat and paste it there.';
+    row.append(button('Open chat', () => vscode.postMessage({ type: 'open', id: c.id })), wake);
+  }
+  return row;
+}
+
+function time(/** @type {number} */ at) {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 /** Where every recently active chat stands, most urgent first; chats the owner removed stay off until they do something new. */

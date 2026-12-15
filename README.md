@@ -27,7 +27,14 @@ selected one is the panel's title, with its cost at Anthropic list prices.
 ## The board
 
 Under the title: the size legend, **Copy director prompt** and **Set up phase
-relay**, then the status strip, then the phases.
+relay**, then the running list, then the status strip, then the phases.
+
+The **running list** shows each background test or build a relay chat started, with
+its expected finish: the minutes its description names ("Suite, ~10 min"),
+else the usual time of that command's last runs, else 10 minutes; and each
+pending timer wake-up. Past its expected finish by half again, or stopped
+because VS Code released the chat, a row turns red with **Open chat** and
+**Copy wake prompt**.
 
 The **status strip** shows every chat active in the last 24 hours, most urgent
 first; click one to open it:
@@ -83,8 +90,11 @@ The chats are billed to your GitHub plan, and run only while VS Code is open.
      reset --hard and branch deletion, and project edits by the director or
      auditor; and they tell a chat past its hand-over limit to hand over
      (`directorLimitTokens`, 150k; `limitTokens` for developers, 250k;
-     `auditorLimitTokens`, 250k), and again at each further 100k. Your other
-     chats are not affected. The hooks need Node.js on your PATH.
+     `auditorLimitTokens`, 250k), and again at each further 100k. The Stop
+     hook keeps a relay chat with a background run or timer pending awake in waits under 5 minutes, so VS Code does not
+     release it, and tells it when the run ends: at most twice the run's
+     usual time, and an hour. Your other chats are not affected. The hooks
+     need Node.js on your PATH.
 
    It also lists lines in the project's rules and memory notes that make the
    developer wait for your own "approved", without changing them.
