@@ -40,7 +40,11 @@ test("an archived chat's card shrinks to its name, lines, Open chat and cost; it
   const archived = card('gone', { archived: true, vscodeChatId: 'abc' });
   const { run, posted } = view();
   const small: FakeElement = run('card(c, "#2")', { c: archived });
-  assert.equal(small.text, '▸#2 gone+12 −3 · 1 file+12 −3src/x.tsEdits by this chat\'s edit tools in project files; shell-made changes are not counted.Open chat≈ $2.50');
+  const [name, rest] = small.children as FakeElement[];
+  assert.equal(small.children.length, 2, 'the name on its own line, the rest on a second');
+  assert.equal(name.className, 'title');
+  assert.deepEqual([name.textContent, ...buttons(name), name.children.length], ['#2 gone', '▸', 1], 'nothing but the arrow and the name shares its line');
+  assert.equal(rest.text, '+12 −3 · 1 file+12 −3src/x.tsEdits by this chat\'s edit tools in project files; shell-made changes are not counted.Open chat≈ $2.50');
   assert.deepEqual(buttons(small), ['▸', 'Open chat']);
   assert.equal(small.all('bar').length + small.all('task').length, 0);
   small.all('fold')[0].click();
@@ -50,7 +54,13 @@ test("an archived chat's card shrinks to its name, lines, Open chat and cost; it
   assert.deepEqual(buttons(full), ['▾', 'Copy last reply', 'Open chat', 'Edit']);
   assert.equal(full.all('bar').length, 1);
   assert.match(full.text, /Build it/);
+  const openIn = (box: FakeElement) => box.all('actions').flatMap(a => a.children)
+    .filter((n): n is FakeElement => typeof n !== 'string' && n.text === 'Open chat').map(b => `${b.tag}.${b.className}`);
+  assert.deepEqual(openIn(small), openIn(full), "the shrunk card's Open chat is the full card's button, in its actions row");
+  assert.equal(openIn(full).length, 1);
 
   const live: FakeElement = view().run('card(c, "")', { c: card('live') });
   assert.deepEqual(buttons(live), ['Copy last reply', 'Show reply', 'Edit'], 'a live card has no arrow');
+  const noChat: FakeElement = view().run('card(c, "")', { c: card('old', { archived: true }) });
+  assert.deepEqual(buttons(noChat), ['▸', 'Show reply'], 'the label follows the full card');
 });

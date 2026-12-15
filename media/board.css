@@ -101,14 +101,17 @@ body {
   opacity: 0.6;
 }
 
+/* An archived card's quiet second line: lines changed, Open chat and, on the right, cost. */
 .archived-row {
-  display: flex;
   align-items: center;
-  gap: 6px;
 }
 
-.archived-row .title {
-  flex: 1;
+.archived-row .nums {
+  margin-top: 0;
+}
+
+.archived-row .cost {
+  margin-left: auto;
 }
 
 .title {

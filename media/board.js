@@ -318,7 +318,7 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   const actions = el('div', 'actions');
   actions.append(
     button('Copy last reply', () => vscode.postMessage({ type: 'copy', id: c.id })),
-    button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id })),
+    openButton(c),
     button('Edit', () => vscode.postMessage({ type: 'edit', id: c.id })),
   );
   if (level === 'limit') {
@@ -332,16 +332,22 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   return box;
 }
 
-/** An archived chat's card, shrunk to one row: name, lines changed, Open chat and cost; its arrow expands it. */
+/** An archived chat's card, shrunk to its name and, quietly beneath, lines changed, Open chat and cost; its arrow expands it. */
 function archivedCard(/** @type {HTMLElement} */ box, /** @type {any} */ c, /** @type {string} */ number) {
-  const row = el('div', 'archived-row');
-  row.append(expandToggle(c), el('span', 'title', number ? `${number} ${c.title}` : c.title));
+  const row = el('div', 'actions archived-row');
   if (c.changes.files) {
-    row.append(changesHover(c.changes));
+    const changes = el('span', 'nums');
+    changes.append(changesHover(c.changes));
+    row.append(changes);
   }
-  row.append(button('Open chat', () => vscode.postMessage({ type: 'open', id: c.id })), el('span', 'muted', `≈ ${money(c.costUsd)}`));
-  box.append(row);
+  row.append(openButton(c), el('span', 'nums muted cost', `≈ ${money(c.costUsd)}`));
+  box.append(cardHead(c, number)[0], row);
   return box;
+}
+
+/** Opens the chat in VS Code, or shows its last reply when it has no VS Code chat. */
+function openButton(/** @type {any} */ c) {
+  return button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id }));
 }
 
 /** The arrow on an archived chat's card: expands it to the full card, or shrinks it again; kept across restarts. */
