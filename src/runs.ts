@@ -15,7 +15,7 @@ export interface Run {
   startedAt: number;
   outputFile?: string;
   endedAt?: number;
-  /** completed, failed, killed, or stopped (the chat was released while it ran). */
+  /** completed, failed, killed, stopped (the chat was released while it ran), or stopped by the chat (TaskStop). */
   status?: string;
 }
 
@@ -53,6 +53,8 @@ const HISTORY_SIZE = 50;
 const USUAL_OF = 5;
 const BACKGROUND_TOOLS = new Set(['Bash', 'PowerShell']);
 const INTERRUPTED = /^\[Request interrupted/;
+/** A run the chat stopped with TaskStop, which queues no notification (B1j). */
+const STOPPED_BY_CHAT = 'stopped by the chat';
 
 /** Fed row by row by a chat's transcript reader. */
 export class RunLog {
@@ -94,6 +96,13 @@ export class RunLog {
         taskId, command: String(call.input.command ?? ''), label: String(call.input.description ?? ''), startedAt: at,
         outputFile: /Output is being written to: (.+?)\. You will/.exec(text)?.[1],
       });
+    }
+    // Only a stop that worked carries the structured task id; a failed one is an error with a string result (B1j probe).
+    const stopId = call?.name === 'TaskStop' && !c.is_error && r.toolUseResult?.task_id;
+    const stopped = stopId && this.runs.find(x => x.taskId === stopId && x.endedAt === undefined);
+    if (stopped) {
+      stopped.endedAt = at;
+      stopped.status = STOPPED_BY_CHAT;
     }
     const delay = call?.name === 'ScheduleWakeup' && /\(in (\d+)s\)/.exec(text);
     if (delay) {

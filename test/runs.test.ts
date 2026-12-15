@@ -147,6 +147,35 @@ test('a card lists its running and stopped runs with their estimates, and its pe
   assert.equal(card.wakeup?.prompt, 'go on');
 });
 
+/** The rows of a chat's own TaskStop: a success as in the Z5 chats (B1j), a failure as in the B1j probe. */
+const taskStop = (id: string, taskId: string, min: number, ok = true) => [
+  { type: 'assistant', timestamp: at(min), message: { id: `m-${id}`, stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'TaskStop', input: { task_id: taskId } }] } },
+  ok ? {
+    type: 'user', timestamp: at(min), toolUseResult: { message: `Successfully stopped task: ${taskId} (npm test)`, task_id: taskId, task_type: 'local_bash', command: 'npm test' },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: JSON.stringify({ message: `Successfully stopped task: ${taskId} (npm test)`, task_id: taskId }) }] },
+  } : {
+    type: 'user', timestamp: at(min), toolUseResult: `Error: No task found with ID: ${taskId}`,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: `<tool_use_error>No task found with ID: ${taskId}</tool_use_error>` }] },
+  },
+];
+const cardRuns = (runs: Run[]) => buildBoard([chat('a', DEV, { runs, lastAt: T0 + 6 * MIN })], new Map(), {}, []).phases[0].columns.developer[0].runs;
+
+test('a run the chat stops itself ends: not held, not on the board, not in the history', () => {
+  const runs = logOf([...launch('t1', 0, suite), ...taskStop('s1', 'task-t1', 5)]).stats.runs;
+  assert.equal(runs[0].endedAt, T0 + 5 * MIN);
+  assert.deepEqual(heldNow({ runs }, [], T0 + 6 * MIN).runs, []);
+  assert.deepEqual(cardRuns(runs), []);
+  const history = [{ taskId: 'h', command: 'npm test', minutes: 8 }];
+  assert.equal(recordCompleted(history, runs), history);
+});
+
+test('a failed TaskStop leaves the run open', () => {
+  const runs = logOf([...launch('t1', 0, suite), ...taskStop('s1', 'task-t1', 5, false)]).stats.runs;
+  assert.equal(runs[0].endedAt, undefined);
+  assert.deepEqual(heldNow({ runs }, [], T0 + 6 * MIN).runs.map(r => r.taskId), ['task-t1']);
+  assert.deepEqual(cardRuns(runs)?.map(r => r.taskId), ['task-t1']);
+});
+
 test('the Stop hook holds a relay chat while its run goes on, says when it ends, and stops holding after; other chats are not held', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hold-'));
   try {
