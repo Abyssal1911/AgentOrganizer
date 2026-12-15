@@ -80,7 +80,7 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
   if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName) && inProject(ctx.project, input.workspace)
     && !isSuccessor(String(input.prompt ?? ''), ctx.role, ctx.phase)) {
     return 'Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project outside this one, named in its approved plan, '
-      + 'or its own successor when it hands over (.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
+      + 'or its own successor when it hands over.';
   }
   if (WRITE_TOOLS.has(toolName)) {
     const target = String(input.file_path ?? input.notebook_path ?? '');
@@ -117,7 +117,7 @@ function modelBlock(ctx: GuardContext, toolName: string, input: Record<string, u
   if (/(^|__)create_session$/.test(toolName)) {
     if (input.model !== undefined) {
       return 'Blocked by the Agent Organizer: name no model. Naming one can move the chat to another provider, where the organizer cannot see it; '
-        + 'a created chat runs your model (.claude/agent-organizer/relay-protocol.md, "Creating a chat").';
+        + 'a created chat runs your model.';
     }
     if (!isRelayModel(ctx.model)) {
       return `Blocked by the Agent Organizer: every relay chat runs on Opus 5.5, but this chat runs on ${ctx.model ?? 'an unknown model'}, `

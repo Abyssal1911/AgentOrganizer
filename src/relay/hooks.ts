@@ -176,7 +176,8 @@ export function postToolUse(input: HookInput, project: string, stateDir = STATE_
     sizeNotice(chat, input, project, stateDir),
     SHELL_TOOLS.has(input.tool_name ?? '') ? shellReport(chat, input, project, stateDir) : undefined,
   ].filter(Boolean);
-  return parts.length ? parts.join('\n\n') : undefined;
+  // Claude Code may label this notice a hook error although the call went through.
+  return parts.length ? ['Agent Organizer notice, not a failed call:', ...parts].join('\n\n') : undefined;
 }
 
 /** The relay stopped for the owner (a time or cost cap): told once to each chat of the phase. */
@@ -315,8 +316,13 @@ export function handoverPrompt(inRelay: boolean, size: number, limitTokens: numb
   const where = `This chat is at ${Math.round(size / 1000)}k tokens, past the ${Math.round(limitTokens / 1000)}k `
     + `${cap ? 'hard cap, which holds with a context exemption too' : 'limit'}. `;
   return inRelay
-    ? `${where}Hand over now, as .claude/agent-organizer/relay-protocol.md describes: write your handover note, `
-      + 'create your successor, tell every chat you talk to its link, then end your turn.'
+    ? `${where}Hand over now. 1) Write a handover note as handoff/<phase>/handover-<role>-<n>.md, the next free number: `
+      + 'the state, decisions and why, open items, the exact next action, and the files to read (point to them; do not retell them). '
+      + '2) Create your successor with create_session: your title plus " (2)", " (3)" and so on, relationship "independent", '
+      + 'workspace this project folder, worktree false, no model; its prompt starts with "[<phase> <role> → <role>] reply-to: <your link>" '
+      + '(your step code after each role, if you carry one), then "You continue as the <role>; read .claude/agent-organizer/<role>.md, '
+      + 'phase-rules.md and relay-protocol.md (an auditor: auditor.md and phase-rules.md), then the charter and <your note>". '
+      + '3) Then tell every chat you talk to the new link, with the usual header. 4) Then end your turn and send nothing more.'
     : `${where}Write a handover prompt for a fresh chat that continues your work: the current state, decisions made and why, `
       + 'open items, the exact next action, and the files to read first. Reply with the prompt only, ready to paste into a new chat.';
 }

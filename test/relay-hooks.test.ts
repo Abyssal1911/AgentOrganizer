@@ -79,6 +79,10 @@ test('a relay chat past the limit is told once to hand over', () => {
 
     assert.equal(stop(input(big, 'big'), 250000, project, state), handoverPrompt(true, 260000, 250000));
     assert.match(handoverPrompt(true, 260000, 250000), /260k tokens, past the 250k limit\. Hand over now/);
+    for (const step of [/handoff\/<phase>\/handover-<role>-<n>\.md/, /create_session/, /no model/, /tell every chat you talk to/, /end your turn/,
+      /read \.claude\/agent-organizer\/<role>\.md, phase-rules\.md and relay-protocol\.md \(an auditor: auditor\.md and phase-rules\.md\)/]) {
+      assert.match(handoverPrompt(true, 260000, 250000), step, 'the notice carries the hand-over steps');
+    }
     assert.equal(stop(input(big, 'big'), 250000, project, state), undefined);
     assert.equal(stop({ ...input(big, 'big2'), stop_hook_active: true }, 250000, project, state), undefined);
     assert.equal(stop(input(small, 'small'), 250000, project, state), undefined);
@@ -355,6 +359,7 @@ test('a stopped relay: the director may not message or create chats, and each ch
     const send = call(director, 'd', 'mcp__host__send_message');
     assert.match(send.pre ?? '', /^Blocked by the Agent Organizer: Step Z2a has run 3h 1m .* The relay is stopped for the owner/);
     assert.match(send.post ?? '', /The relay is stopped for the owner\. Stop for the owner/);
+    assert.match(send.post ?? '', /^Agent Organizer notice, not a failed call/, 'a notice Claude Code may label an error says it is none');
     assert.match(call(director, 'd', 'mcp__host__create_session').pre ?? '', /relay is stopped/);
     assert.equal(call(director, 'd', 'Bash').post, undefined, 'told once');
     const dev = call(developer, 'v', 'mcp__host__send_message');
