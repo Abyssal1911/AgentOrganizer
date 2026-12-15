@@ -31,7 +31,7 @@ export class FakeElement {
   title = '';
   dataset: Record<string, string> = {};
   style: Record<string, string> = {};
-  private clicks: (() => void)[] = [];
+  private listeners: Record<string, (() => void)[]> = {};
 
   constructor(readonly tag: string) {}
 
@@ -45,12 +45,13 @@ export class FakeElement {
     this.children = nodes;
   }
   addEventListener(type: string, fn: () => void): void {
-    if (type === 'click') {
-      this.clicks.push(fn);
-    }
+    (this.listeners[type] ??= []).push(fn);
+  }
+  dispatch(type: string): void {
+    this.listeners[type]?.forEach(fn => fn());
   }
   click(): void {
-    this.clicks.forEach(fn => fn());
+    this.dispatch('click');
   }
   get classList() {
     const has = (c: string) => this.className.split(' ').includes(c);

@@ -183,6 +183,8 @@ export function relayViews(
       costUsd: charter.costUsd ?? undefined,
     };
     const { clock, stop } = relayLimits(group, caps, resumes[group.name], now);
+    // An archived chat is done: it raises no alert, as it shows in no status row.
+    const live = cards.filter(c => !c.archived);
     views.set(group.name, {
       charter,
       lines: mine.map(e => ({
@@ -198,8 +200,8 @@ export function relayViews(
       steps,
       alerts: [
         ...(stop ? [{ level: 'stop' as const, text: `${stop} The relay is stopped for you.`, resumable: true }] : []),
-        ...alerts(cards, mine, charter, steps, settings, now),
-        ...noReplyAlerts(cards, now, settings.noReplyMs),
+        ...alerts(live, mine, charter, steps.filter((_, i) => !group.columns.developer[i].archived), settings, now),
+        ...noReplyAlerts(live, now, settings.noReplyMs),
       ],
       links: links(mine),
       caps,

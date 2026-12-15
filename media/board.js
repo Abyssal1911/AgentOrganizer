@@ -98,33 +98,40 @@ function header(/** @type {any} */ board) {
     tools.append(merge);
   }
   bar.append(titleRow, legend, tools);
+  const alerts = [];
   if (state.hooks?.state === 'missing' || state.hooks?.state === 'stale') {
     const hooks = el('div', `relay-alert ${state.hooks.state === 'missing' ? 'stop' : 'warn'}`, state.hooks.text);
     hooks.title = "The hooks enforce the relay's hard rules in its chats. A hook that cannot run lets every call through silently.";
-    bar.append(hooks);
+    alerts.push(hooks);
   }
   if (state.merge?.refused) {
-    bar.append(el('div', 'relay-alert warn', state.merge.refused));
+    alerts.push(el('div', 'relay-alert warn', state.merge.refused));
   }
+  bar.append(...alertSections('top', alerts));
   return bar;
 }
 
 /** Background runs and timer wake-ups of the last day, with their expected finish; one that needs the owner is an alert. */
 function runningList(/** @type {any} */ board) {
   const now = Date.now();
-  const list = el('div', 'running');
+  const rows = [];
   for (const c of liveCards(board)) {
     for (const r of c.runs.filter((/** @type {any} */ r) => now - r.startedAt < RECENT_MS)) {
       const alert = runAlert(r, now);
       const finish = `started ${time(r.startedAt)}, done about ${time(r.startedAt + r.minutes * 60000)} (${r.source} ${r.minutes} min)`;
-      list.append(runRow(c, r.label || r.command, alert ? `${RUN_ALERTS[alert]}; ${finish}` : finish, alert, r.taskId));
+      rows.push(runRow(c, r.label || r.command, alert ? `${RUN_ALERTS[alert]}; ${finish}` : finish, alert, r.taskId));
     }
     if (c.wakeup && now - c.wakeup.due < RECENT_MS) {
       const alert = timerAlert(c.wakeup, now);
-      list.append(runRow(c, 'Wake-up', alert ? `missed: due ${time(c.wakeup.due)}, and the chat was released` : `due ${time(c.wakeup.due)}`, alert, ''));
+      rows.push(runRow(c, 'Wake-up', alert ? `missed: due ${time(c.wakeup.due)}, and the chat was released` : `due ${time(c.wakeup.due)}`, alert, ''));
     }
   }
-  return list.children.length ? list : el('span');
+  if (!rows.length) {
+    return el('span');
+  }
+  const section = foldable('running', 'running', `Running (${rows.length})`, true);
+  section.append(...rows);
+  return section;
 }
 
 /** Every card on the board but the archived: an archived chat is finished. */

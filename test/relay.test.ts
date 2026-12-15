@@ -220,3 +220,15 @@ test('the size alert uses each role\'s hand-over limit', () => {
   assert.deepEqual(alerts(), ['Z2 director is past the size limit (160k); it should hand over.']);
   assert.deepEqual(alerts({ ...DEFAULT_LIMITS, director: 200000, developer: 150000 }), ['Z2 developer: Z2a is past the size limit (160k); it should hand over.']);
 });
+
+test('an archived chat raises no phase alert; the same chat live does', () => {
+  const board = buildBoard([chat('dir', '[Z2 director]\nYou are the director.', { contextNow: 326000 })], new Map(), {});
+  const [dir] = board.phases[0].columns.director;
+  Object.assign(dir, { waitingForOwner: true, wokenWhileWaiting: 7 });
+  const charter: Charter = { status: 'approved', rounds: 3, file: 'c' };
+  const alerts = () => relayViews(board, [], new Map(), () => charter, { limits: DEFAULT_LIMITS, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 })
+    .get('Z2')!.alerts.map(a => a.text);
+  assert.equal(alerts().length, 3);
+  dir.archived = true;
+  assert.deepEqual(alerts(), []);
+});

@@ -14,6 +14,10 @@
   align-items: center;
 }
 
+.head-chips .chip {
+  margin: 2px 4px 0 0;
+}
+
 .relay-head button {
   background: var(--vscode-button-secondaryBackground);
   color: var(--vscode-button-secondaryForeground);
@@ -45,11 +49,11 @@
   font-weight: 600;
 }
 
-.timeline {
+.timeline, .alerts, .running {
   margin-top: 6px;
 }
 
-.timeline summary {
+.timeline summary, .alerts summary, .running summary, .head-chips summary {
   cursor: pointer;
 }
 
