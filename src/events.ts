@@ -17,7 +17,7 @@ export interface Event {
 
 /** What a chat raises now, with the project's name in front. */
 export function eventsOf(project: string, c: ChatCard, limits: HandoverLimits, now: number, noReplyMs = NO_REPLY_MS): Event[] {
-  if (now - (c.lastAt ?? 0) >= RECENT_MS) {
+  if (c.archived || now - (c.lastAt ?? 0) >= RECENT_MS) {
     return [];
   }
   const name = `${project}: ${c.title}`;

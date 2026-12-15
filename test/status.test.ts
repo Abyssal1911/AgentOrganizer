@@ -87,3 +87,9 @@ test('a relay chat whose last reply ran on a model other than Opus 5.5 raises an
   assert.equal(countText(first), '1 on another model');
   assert.equal(tracker.update(eventsOf('Game', fable, LIMITS, now)).length, 0);
 });
+
+test('an archived chat raises no event and counts in no pop-up or status-bar total', () => {
+  const archived = card('a', { archived: true, waitingForOwner: true, contextNow: LIMIT, model: 'gpt-5' });
+  assert.deepEqual(eventsOf('Game', archived, LIMITS, now), []);
+  assert.equal(countText(eventsOf('Game', archived, LIMITS, now)), undefined);
+});

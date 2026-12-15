@@ -30,7 +30,6 @@ export interface HookInput {
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   tool_use_id?: string;
-  stop_hook_active?: boolean;
 }
 
 export interface RelayChat {
@@ -173,7 +172,7 @@ function stopNotice(chat: RelayChat, input: HookInput, project: string, stateDir
  * was told; back under the limit (summarised, say), the file goes.
  */
 export function stop(input: HookInput, limits: HandoverLimits, stateDir = STATE_DIR): string | undefined {
-  const chat = input.stop_hook_active ? undefined : relayChat(input.transcript_path, stateDir);
+  const chat = relayChat(input.transcript_path, stateDir);
   if (!chat) {
     return undefined;
   }

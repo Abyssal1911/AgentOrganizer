@@ -101,6 +101,16 @@ body {
   opacity: 0.6;
 }
 
+.archived-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.archived-row .title {
+  flex: 1;
+}
+
 .title {
   font-weight: 600;
   white-space: nowrap;

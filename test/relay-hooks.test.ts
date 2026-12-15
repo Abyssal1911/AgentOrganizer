@@ -86,7 +86,10 @@ test('a director is told to hand over at 150k, a developer and an auditor at 250
       /read \.claude\/agent-organizer\/<role>\.md, phase-rules\.md and relay-protocol\.md \(an auditor: auditor\.md and phase-rules\.md\)/]) {
       assert.match(handoverPrompt(true, 260000, 250000), step, 'the notice carries the hand-over steps');
     }
-    assert.equal(stop({ session_id: 'dev2', transcript_path: path.join(dir, 'dev.jsonl'), stop_hook_active: true }, DEFAULT_LIMITS, state), undefined);
+    // After a hold block the flag stays set for the rest of the chain (Audit 1, finding 1): the chat is still told, once.
+    const held = { session_id: 'dev2', transcript_path: path.join(dir, 'dev.jsonl'), stop_hook_active: true };
+    assert.equal(stop(held, DEFAULT_LIMITS, state), handoverPrompt(true, 260000, 250000));
+    assert.equal(stop(held, DEFAULT_LIMITS, state), undefined);
     assert.equal(call('owner', 'Install godot', 900000), undefined, "the owner's other chats are left alone");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

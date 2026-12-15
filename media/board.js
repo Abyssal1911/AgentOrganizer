@@ -113,7 +113,7 @@ function header(/** @type {any} */ board) {
 function runningList(/** @type {any} */ board) {
   const now = Date.now();
   const list = el('div', 'running');
-  for (const c of [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]) {
+  for (const c of liveCards(board)) {
     for (const r of c.runs.filter((/** @type {any} */ r) => now - r.startedAt < RECENT_MS)) {
       const alert = runAlert(r, now);
       const finish = `started ${time(r.startedAt)}, done about ${time(r.startedAt + r.minutes * 60000)} (${r.source} ${r.minutes} min)`;
@@ -125,6 +125,11 @@ function runningList(/** @type {any} */ board) {
     }
   }
   return list.children.length ? list : el('span');
+}
+
+/** Every card on the board but the archived: an archived chat is finished. */
+function liveCards(/** @type {any} */ board) {
+  return [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())].filter(c => !c.archived);
 }
 
 const RUN_ALERTS = { late: 'past its expected finish', stopped: 'stopped when the chat was released' };
@@ -151,8 +156,7 @@ function time(/** @type {number} */ at) {
 /** Where every recently active chat stands, most urgent first; chats the owner removed stay off until they do something new. */
 function statusStrip(/** @type {any} */ board) {
   const now = Date.now();
-  const recent = [...board.unsorted, ...board.phases.flatMap((/** @type {any} */ p) => Object.values(p.columns).flat())]
-    .filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
+  const recent = liveCards(board).filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
   const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden));
   const strip = el('div', 'status');
   if (!cards.length) {
@@ -249,6 +253,9 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   const limit = limitOf(c, state.limits);
   const level = c.contextNow >= limit ? 'limit' : c.contextNow >= state.warnTokens ? 'warn' : 'ok';
   const box = el('div', `card ${level}${c.archived ? ' archived' : ''}`);
+  if (c.archived && !state.view.expanded.includes(c.id)) {
+    return archivedCard(box, c, number);
+  }
   box.append(...cardHead(c, number));
 
   const meta = el('div', 'meta');
@@ -276,9 +283,9 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     waiting.title = 'This chat asked you a question. Open it and answer there.';
     meta.append(waiting);
   }
-  if (c.changes.files && (c.role === 'director' || c.role === 'auditor')) {
+  if (c.editedProject) {
     const alert = el('span', 'chip alert', 'edited the project');
-    alert.title = `A ${c.role} should change nothing in the project.`;
+    alert.title = `A ${c.role} should change nothing in the project outside handoff/${c.phase}/.`;
     meta.append(alert);
   }
   box.append(meta);
@@ -325,6 +332,27 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   return box;
 }
 
+/** An archived chat's card, shrunk to one row: name, lines changed, Open chat and cost; its arrow expands it. */
+function archivedCard(/** @type {HTMLElement} */ box, /** @type {any} */ c, /** @type {string} */ number) {
+  const row = el('div', 'archived-row');
+  row.append(expandToggle(c), el('span', 'title', number ? `${number} ${c.title}` : c.title));
+  if (c.changes.files) {
+    row.append(changesHover(c.changes));
+  }
+  row.append(button('Open chat', () => vscode.postMessage({ type: 'open', id: c.id })), el('span', 'muted', `≈ ${money(c.costUsd)}`));
+  box.append(row);
+  return box;
+}
+
+/** The arrow on an archived chat's card: expands it to the full card, or shrinks it again; kept across restarts. */
+function expandToggle(/** @type {any} */ c) {
+  const expanded = state.view.expanded.includes(c.id);
+  const toggle = button(expanded ? '▾' : '▸', () => vscode.postMessage({ type: 'expand', id: c.id, expanded: !expanded }));
+  toggle.className = 'fold';
+  toggle.title = expanded ? 'Shrink: this chat is archived' : 'Expand to the full card';
+  return toggle;
+}
+
 /** An unsorted chat's card, with a pin on hover: pinned cards lead the list, oldest pin first. */
 function unsortedCard(/** @type {any} */ c, /** @type {boolean} */ pinned) {
   const box = card(c, '');
@@ -340,6 +368,9 @@ function unsortedCard(/** @type {any} */ c, /** @type {boolean} */ pinned) {
 /** The card's title and, beneath it, its task in less than a sentence; none when the chat gave no task. */
 function cardHead(/** @type {any} */ c, /** @type {string} */ number) {
   const title = el('div', 'title', number ? `${number} ${c.title}` : c.title);
+  if (c.archived) {
+    title.prepend(expandToggle(c));
+  }
   title.title = c.vscodeTitle ? `${c.title}\nIn VS Code's chat list: ${c.vscodeTitle}` : c.title;
   if (!c.task) {
     return [title];

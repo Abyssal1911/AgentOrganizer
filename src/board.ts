@@ -29,6 +29,8 @@ export interface ChatCard {
   phaseGuessed: boolean;
   overridden: boolean;
   archived: boolean;
+  /** A director or auditor changed project files outside its phase's handoff folder (any file, with no phase). */
+  editedProject: boolean;
   /** The first message carries a relay tag: the chat is part of a phase relay. */
   inRelay: boolean;
   /** Asked the owner (in a relay, or with the question tool) and has no answer yet. */
@@ -138,6 +140,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
   const opening = detect(s.firstPrompt);
   const found = opening.tagged || !s.checkIn ? opening : detect(s.checkIn);
   const role = o?.role ?? found.role;
+  const phase = o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined);
   return {
     id: s.id,
     title: firstLine(s.firstPrompt) ?? s.id.slice(0, 8),
@@ -145,10 +148,11 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     role,
     step: s.stepStarts.at(-1)?.step ?? found.step,
     stepStarts: s.stepStarts,
-    phase: o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined),
+    phase,
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
     archived: vs?.archived ?? false,
+    editedProject: (role === 'director' || role === 'auditor') && s.changes.byFile.some(f => !f.file.startsWith(`handoff/${phase}/`)),
     inRelay: !!found.tagged,
     waitingForOwner: s.waitingForOwner || s.askingOwner,
     wokenWhileWaiting: s.wokenWhileWaiting,
