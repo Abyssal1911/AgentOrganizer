@@ -25,6 +25,11 @@ test('templates go in once, and edited copies are noticed', () => {
   }
 });
 
+/** The copied hooks keep their state in the test's folder, not the one live chats use. */
+function useTemp(project: string, folder: string): void {
+  fs.writeFileSync(path.join(project, '.claude/agent-organizer/lib/temp.json'), JSON.stringify(folder));
+}
+
 test('the copied hook script runs on its own inside the project', () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-setup-'));
   try {
@@ -32,15 +37,17 @@ test('the copied hook script runs on its own inside the project', () => {
     const files = lib.map(c => c.file);
     assert.ok(files.includes('.claude/agent-organizer/lib/relay/hooks.js'));
     assert.ok(files.includes('.claude/agent-organizer/lib/relay/guard.js'));
+    assert.equal(JSON.parse(lib.find(c => c.file === '.claude/agent-organizer/lib/temp.json')!.content), os.tmpdir(), "the extension's temp folder, for a Codex chat's hooks");
     assert.ok(!files.some(f => f.includes('panel') || f.includes('extension')), 'nothing that needs VS Code');
     writeChanges(project, lib);
+    useTemp(project, project);
 
     const transcript = path.join(project, 't.jsonl');
     fs.writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: '[T1 director → developer] reply-to: x\nStep T1a' } }) + '\n');
     const script = hookCommands(project, DEFAULT_LIMITS).pre.match(/"([^"]+)"/)![1];
     const run = spawnSync(process.execPath, [script, 'pre'], {
       input: JSON.stringify({ session_id: 's', transcript_path: transcript, tool_name: 'Bash', tool_input: { command: 'git merge z2' } }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: project, TEMP: project, TMP: project, TMPDIR: project },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: project },
     });
     assert.equal(run.status, 2, run.stderr.toString());
     assert.ok(fs.existsSync(path.join(project, 'agent-organizer', 'hooks')), 'the hook state stays in the test folder');
@@ -56,12 +63,13 @@ test("the copied hooks let a relay chat write in the owner's other project folde
   const game = path.join(dir, 'game');
   try {
     writeChanges(project, hookLibrary(path.join(root, 'out', 'src'), project, [project, game]));
+    useTemp(project, dir);
     const transcript = path.join(project, 't.jsonl');
     fs.writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: '[T1 director → developer] reply-to: x\nStep T1a' } }) + '\n');
     const script = hookCommands(project, DEFAULT_LIMITS).pre.match(/"([^"]+)"/)![1];
     const write = (file: string) => spawnSync(process.execPath, [script, 'pre'], {
       input: JSON.stringify({ session_id: 's', transcript_path: transcript, tool_name: 'Write', tool_input: { file_path: file } }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: project, TEMP: dir, TMP: dir, TMPDIR: dir },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: project },
     });
     const inGame = write(path.join(game, 'src', 'a.cs'));
     assert.equal(inGame.status, 0, inGame.stderr.toString());
@@ -188,6 +196,8 @@ test('hook health: missing, stale or up to date, against the extension\'s own co
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'stale', 'the project folders changed since setup');
     writeChanges(project, hookLibrary(src, project, [project]));
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'ok');
+    fs.rmSync(path.join(project, '.claude/agent-organizer/lib/temp.json'));
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'stale', 'set up before v0.9.10: no temp folder');
     writeChanges(project, hookLibrary(src, project));
 
     fs.appendFileSync(path.join(project, '.claude/agent-organizer/lib/relay/guard.js'), '\n// older copy\n');

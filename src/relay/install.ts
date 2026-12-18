@@ -1,7 +1,8 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type { HandoverLimits } from './limits';
-import { PROJECTS_FILE } from './phase';
+import { PROJECTS_FILE, TEMP_FILE } from './phase';
 
 /**
  * What "Set up project for phase relay" puts into a project, without the UI:
@@ -52,7 +53,7 @@ export function templateChanges(templatesDir: string, project: string, defaults?
 /**
  * The hook script and every compiled module it requires, as files under the
  * project's lib folder, laid out as in out/src so the requires still resolve,
- * and the owner's project folders, where its relay chats may write.
+ * the owner's project folders, where its relay chats may write, and the temp folder they share.
  */
 export function hookLibrary(srcRoot: string, project: string, folders: string[] = []): FileChange[] {
   const files = new Set<string>();
@@ -69,7 +70,7 @@ export function hookLibrary(srcRoot: string, project: string, folders: string[] 
   visit(path.join(srcRoot, 'relay', 'hooks.js'));
   const changes = [...files].map(f => change(project, `${LIB_DIR}/${path.relative(srcRoot, f).replace(/\\/g, '/')}`, fs.readFileSync(f, 'utf8')));
   // CommonJS even inside a project whose package.json says "type": "module".
-  changes.push(change(project, `${LIB_DIR}/package.json`, '{ "type": "commonjs" }\n'), projectList(project, folders));
+  changes.push(change(project, `${LIB_DIR}/package.json`, '{ "type": "commonjs" }\n'), ...projectLists(project, folders));
   return changes;
 }
 
@@ -210,14 +211,14 @@ export function ruleFiles(project: string, memoryDir: string): string[] {
 
 /**
  * Gives every set-up project among the given ones the owner's current folder
- * list; a project the list just dropped is among them, so its chats lose the
+ * list and temp folder; a project the list just dropped is among them, so its chats lose the
  * dropped folders too. A failed write shows on the board as stale hooks.
  */
 export function writeProjectLists(folders: string[], projects: string[]): void {
   for (const project of new Set(projects)) {
     if (fs.existsSync(path.join(project, LIB_DIR, 'relay', 'hooks.js'))) {
       try {
-        writeChanges(project, [projectList(project, folders)]);
+        writeChanges(project, projectLists(project, folders));
       } catch {
         // Left to the board's hook check.
       }
@@ -225,8 +226,8 @@ export function writeProjectLists(folders: string[], projects: string[]): void {
   }
 }
 
-function projectList(project: string, folders: string[]): FileChange {
-  return change(project, PROJECTS_FILE, JSON.stringify(folders, null, 2) + '\n');
+function projectLists(project: string, folders: string[]): FileChange[] {
+  return [change(project, PROJECTS_FILE, JSON.stringify(folders, null, 2) + '\n'), change(project, TEMP_FILE, JSON.stringify(os.tmpdir()) + '\n')];
 }
 
 /** Writes the files, creating folders as needed. */

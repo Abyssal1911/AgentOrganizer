@@ -139,3 +139,30 @@ test("the hook script answers a Codex chat in Codex's form: JSON to deny, contex
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a Codex chat's hooks use the organizer's temp folder, not the one VS Code gives Codex", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-codex-hooks-'));
+  const real = path.join(dir, 'real');
+  const sandbox = path.join(dir, 'vscode-agent-codex-sandbox-x');
+  const project = path.join(dir, 'game');
+  fs.mkdirSync(path.join(project, '.claude', 'agent-organizer', 'lib'), { recursive: true });
+  fs.mkdirSync(sandbox);
+  // The extension records its own temp folder; VS Code runs Codex and its hooks with TEMP set to a fresh sandbox (measured, B2i).
+  fs.writeFileSync(path.join(project, '.claude', 'agent-organizer', 'lib', 'temp.json'), JSON.stringify(real));
+  const env = { ...process.env, TEMP: sandbox, TMP: sandbox, TMPDIR: sandbox, CLAUDE_PROJECT_DIR: '' };
+  const pre = (input: object) => JSON.parse(spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'relay', 'hooks.js'), 'pre', 'codex'], { input: JSON.stringify(input), env }).stdout.toString() || '{}').hookSpecificOutput;
+  try {
+    const director = rollout(dir, 'e1', project, '[Z2 director]\nYou are the director of phase Z2.');
+    const input = { session_id: 'e1', transcript_path: director, cwd: project, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'c1' };
+    const scratch = path.join(real, 'agent-organizer', 'game', 'Z2');
+    fs.mkdirSync(scratch, { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'relay-stop.json'), JSON.stringify({ step: 'Z2a', reason: 'Step Z2a is past its cap.' }));
+    assert.match(pre({ ...input, tool_name: 'send_message', tool_input: { session: 'x' } })?.permissionDecisionReason ?? '', /stopped for the owner/);
+    assert.equal(pre({ ...input, tool_input: patch(path.join(scratch, 'probe.txt')) }), undefined);
+    assert.match(pre({ ...input, tool_input: patch(path.join(sandbox, 'agent-organizer', 'game', 'Z2', 'probe.txt')) })?.permissionDecisionReason ?? '', /write only under/);
+    assert.ok(fs.readdirSync(path.join(real, 'agent-organizer', 'hooks')).length > 0, "the hook's state is in the organizer's temp folder");
+    assert.ok(!fs.existsSync(path.join(sandbox, 'agent-organizer')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
