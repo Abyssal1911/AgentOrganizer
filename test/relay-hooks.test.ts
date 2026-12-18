@@ -154,6 +154,11 @@ test('the package defaults are the hand-over limits the code uses, and the hard 
   assert.equal(settings['agentOrganizer.exemptCapTokens'], undefined);
 });
 
+test('only the owner sets the project folders: the setting is application-scoped, so a project\'s .vscode/settings.json cannot widen where chats write', () => {
+  const settings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')).contributes.configuration.properties;
+  assert.equal(settings['agentOrganizer.projectFolders']?.scope, 'application');
+});
+
 test('only a turn that created its own successor is not told to hand over; any other chat it created does not count', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
   try {
