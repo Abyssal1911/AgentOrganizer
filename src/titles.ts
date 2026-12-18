@@ -99,15 +99,25 @@ function readOne(Db: typeof DatabaseSync, file: string): Omit<Cached, 'stamp'> {
  */
 function peerChats(kv: Map<string, string>): Map<string, VsCodeChat> {
   const out = new Map<string, VsCodeChat>();
-  for (const peer of JSON.parse(kv.get('peerChats') ?? '[]')) {
-    const chatId = /^ahp-chat:\/\/([^/]+)\//.exec(String(peer.uri))?.[1];
-    const sessionId = JSON.parse(peer.providerData ?? '{}').sdkSessionId;
+  const peers = tryParse(kv.get('peerChats') ?? '[]');
+  for (const peer of Array.isArray(peers) ? peers : []) {
+    // A malformed entry drops only itself, never the parent's record.
+    const chatId = /^ahp-chat:\/\/([^/]+)\//.exec(String(peer?.uri))?.[1];
+    const sessionId = tryParse(peer?.providerData ?? '{}')?.sdkSessionId;
     if (chatId && UUID.test(chatId) && sessionId) {
       const title = kv.get(`customChatTitle:${peer.uri}`) || undefined;
       out.set(sessionId, { title, titleSource: kv.get(`customChatTitleSource:${peer.uri}`), archived: peer.archived === true, chatId });
     }
   }
   return out;
+}
+
+function tryParse(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 function mtime(file: string): number {

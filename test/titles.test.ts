@@ -68,3 +68,23 @@ test("a link to a sub-chat names the sub-chat, not its parent", () => {
   assert.equal(chatIdOf(`${OPEN}${PARENT}?chat=${SUB}`), SUB);
   assert.equal(chatIdOf(`${OPEN}${PARENT}`), PARENT);
 });
+
+test('a malformed peerChats drops only the bad peers; the parent keeps its title and link', () => {
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-titles-'));
+  try {
+    const uri = `ahp-chat://${SUB}/${Buffer.from(`claude:/${PARENT}`).toString('base64url')}`;
+    const good = { uri, providerData: JSON.stringify({ sdkSessionId: 'sub-t' }) };
+    const cases = { '{': 'bad-json', '{"a":1}': 'not-array', [JSON.stringify([null, { uri, providerData: '{' }, good])]: 'bad-entry' };
+    Object.entries(cases).forEach(([peerChats, id], i) => folder(store, `${i}aaaaaaa-0000-4000-8000-000000000000`, {
+      customTitle: id, defaultChatProviderData: JSON.stringify({ sdkSessionId: id }), peerChats,
+    }));
+    const titles = new VsCodeTitles(store).read();
+    for (const [i, id] of Object.values(cases).entries()) {
+      assert.deepEqual(titles.get(id), { title: id, titleSource: undefined, archived: false, chatId: `${i}aaaaaaa-0000-4000-8000-000000000000` });
+    }
+    assert.equal(titles.get('sub-t')?.chatId, SUB);
+    assert.equal(titles.size, 4);
+  } finally {
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
