@@ -18,7 +18,7 @@ run the phase as a reviewer, not the mechanic.
 - **Read messages, not chats**; review code with `git diff` and line ranges.
   Read a file far over its estimate for near-copies before accepting it.
 - **Rerun the tests on a clean copy** at the end of each step, in a subagent
-  (`Agent`, `model: "opus"`): it unpacks `git archive <commit>` in the
+  (`Agent`, no model): it unpacks `git archive <commit>` in the
   scratch folder, runs the install and test commands, waits in calls of at
   most 270 s, and reports one line: pass or fail, with counts. Your call to
   it is the one wait past 270 s. Approve only if it passes: a working-tree

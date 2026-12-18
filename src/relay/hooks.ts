@@ -127,14 +127,7 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
     return `Blocked by the Agent Organizer: ${stopped.reason} The relay is stopped for the owner: stop for the owner as `
       + '.claude/agent-organizer/relay-protocol.md says. The owner resumes the relay from the Agent Organizer board.';
   }
-  const ctx = guardContext(chat, input, project);
-  if (/(^|__)create_session$/.test(input.tool_name)) {
-    // Claude Code saves this call only after the hook, so this reads the previous call's model.
-    const log = new ChatLog(input.transcript_path, input.session_id);
-    log.update();
-    ctx.model = log.stats.model;
-  }
-  return guard(ctx, input.tool_name, input.tool_input ?? {});
+  return guard(guardContext(chat, input, project), input.tool_name, input.tool_input ?? {});
 }
 
 /** What the chat is told after a tool call: that the relay stopped (once). */

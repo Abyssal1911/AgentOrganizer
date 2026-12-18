@@ -294,18 +294,21 @@ function readFileSync(file: string): string {
   return fs.readFileSync(file, 'utf8');
 }
 
-test('a chat creates chats only while its last reply ran on Opus 5.5, read from its transcript', () => {
+test('a director on Opus 5.5, on another Claude model or on a GPT model creates chats and subagents naming no model', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
   const state = path.join(dir, 'state');
   try {
-    const on = (model: string) => ({ type: 'assistant', message: { id: `m-${model}`, model, stop_reason: 'tool_use', content: [], usage: { input_tokens: 10, output_tokens: 5 } } });
-    const first = user('[Z2 director]\nYou are the director of phase Z2.');
-    const create = (name: string, rows: object[]) => preToolUse({ session_id: name, transcript_path: write(dir, name, [first, ...rows]),
-      tool_name: 'mcp__host__create_session', tool_input: { prompt: '[Z2 director → developer Z2a] reply-to: x' } }, project, state);
-    // Claude Code saves a call only after its hook, so the check reads the previous call: right after a switch the
-    // first try is blocked and told to try once more, and the retry reads the switched call.
-    assert.match(create('fable', [on('claude-opus-5-5'), on('claude-fable-5')]) ?? '', /runs on claude-fable-5.*create the chat again once/);
-    assert.equal(create('opus', [on('claude-fable-5'), on('claude-opus-5-5'), on('<synthetic>')]), undefined);
+    // A GPT model as a Codex chat records it (handoff/B2/codex-probe.md).
+    for (const model of ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-6.3-astra']) {
+      const on = { type: 'assistant', message: { id: `m-${model}`, model, stop_reason: 'tool_use', content: [], usage: { input_tokens: 10, output_tokens: 5 } } };
+      const transcript_path = write(dir, model, [user('[Z2 director]\nYou are the director of phase Z2.'), on]);
+      const call = (tool_name: string, tool_input: Record<string, unknown>) => preToolUse({ session_id: model, transcript_path, tool_name, tool_input }, project, state);
+      const prompt = '[Z2 director → developer Z2a] reply-to: x';
+      assert.equal(call('mcp__host__create_session', { prompt }), undefined, `create_session on ${model}`);
+      assert.match(call('mcp__host__create_session', { prompt, model }) ?? '', /name no model/, `create_session naming ${model}`);
+      assert.equal(call('Agent', { prompt: 'Find x.' }), undefined, `Agent on ${model}`);
+      assert.match(call('Agent', { prompt: 'Find x.', model: 'opus' }) ?? '', /name no model/, `Agent naming opus on ${model}`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

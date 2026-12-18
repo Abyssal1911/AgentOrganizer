@@ -73,7 +73,8 @@ also across restarts.
 
 The organizer reads the listed projects in the background, also with the
 panel closed. When a chat waits for you, a relay chat passes the size limit,
-a relay chat's last reply ran on a model other than Opus 5.5, or a message
+a developer's or auditor's last reply ran on another model than its phase's
+director, or a message
 reaches a chat that was waiting for you, a pop-up says so and the status bar
 shows the count; click it to open the panel.
 

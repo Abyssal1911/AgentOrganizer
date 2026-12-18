@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { AGENT_MODEL, forbiddenGit, guard, GuardContext, isSuccessor, RELAY_MODEL } from '../src/relay/guard';
+import { forbiddenGit, guard, GuardContext, isSuccessor } from '../src/relay/guard';
 
 test('git actions the owner keeps', () => {
   for (const command of [
@@ -48,7 +48,7 @@ test('what the roles need stays allowed, including the false blocks of v0.6.0', 
   }
 });
 
-const base = { model: RELAY_MODEL, phase: 'Z2', project: path.resolve('/work/game'), scratch: path.resolve('/tmp/ao/game/Z2'), memory: path.resolve('/home/.claude/projects/game/memory'), handoff: path.resolve('/work/game/handoff/Z2') };
+const base = { phase: 'Z2', project: path.resolve('/work/game'), scratch: path.resolve('/tmp/ao/game/Z2'), memory: path.resolve('/home/.claude/projects/game/memory'), handoff: path.resolve('/work/game/handoff/Z2') };
 
 test('where each role may write', () => {
   const dev: GuardContext = { role: 'developer', ...base };
@@ -137,26 +137,23 @@ test("a relay chat writes in the owner's other project folders as in its own", (
   }
 });
 
-test('every chat and subagent a relay chat starts runs on Opus 5.5', () => {
+test('every chat and subagent a relay chat starts runs on its own model: it names none', () => {
   for (const role of ['developer', 'director', 'auditor'] as const) {
     const ctx = { role, ...base };
     const prompt = `[Z2 ${role} → ${role}] reply-to: x`;
-    // The host takes the picker's names, and a name can move the chat to another provider (plan item 0c).
-    for (const model of ['', RELAY_MODEL, 'Opus 5.5', 'claude-opus-5.5']) {
+    // A created chat runs its creator's model, whatever it is (the chat's model is tested in relay-hooks.test.ts).
+    assert.equal(guard(ctx, 'mcp__host__create_session', { prompt }), undefined, `${role} create_session`);
+    // The host takes the picker's names, and a name can move the chat to another provider (plan item 0c): the chat's own included.
+    for (const model of ['', 'claude-opus-5-5', 'Opus 5.5', 'claude-sonnet-5.5', 'gpt-6.3-astra']) {
       assert.match(guard(ctx, 'mcp__host__create_session', { prompt, model }) ?? '', /name no model/, `${role} create_session ${model}`);
     }
-    // A created chat runs its creator's model, so the creator must run on Opus 5.5.
-    for (const model of [undefined, 'claude-fable-5', 'claude-sonnet-5-5']) {
-      assert.match(guard({ ...ctx, model }, 'mcp__host__create_session', { prompt }) ?? '', /switch this chat to Opus 5\.5/, `${role} creator on ${model}`);
+    // Measured (B2d): a subagent with no model runs its chat's exact model; an alias picks that family's default version.
+    assert.equal(guard(ctx, 'Agent', { prompt: 'Find x.' }), undefined, `${role} Agent`);
+    assert.equal(guard(ctx, 'Agent', { prompt: 'Find x.', subagent_type: 'Explore' }), undefined, `${role} Explore`);
+    for (const model of ['opus', 'sonnet', 'haiku', 'fable', '']) {
+      assert.match(guard(ctx, 'Agent', { prompt: 'Find x.', model }) ?? '', /name no model/, `${role} Agent ${model}`);
     }
-    for (const model of [RELAY_MODEL, 'claude-opus-5.5']) {
-      assert.equal(guard({ ...ctx, model }, 'mcp__host__create_session', { prompt }), undefined, `${role} creator on ${model}`);
-    }
-    for (const model of [undefined, 'fable', 'sonnet', 'haiku']) {
-      assert.match(guard(ctx, 'Agent', { prompt: 'Find x.', model }) ?? '', /model: "opus"/, `${role} Agent ${model}`);
-    }
-    assert.equal(guard(ctx, 'Agent', { prompt: 'Find x.', model: AGENT_MODEL }), undefined, `${role} Agent ${AGENT_MODEL}`);
     // A fork always runs its parent's model and ignores the argument.
-    assert.equal(guard(ctx, 'Agent', { prompt: 'Find x.', subagent_type: 'fork' }), undefined, `${role} fork`);
+    assert.equal(guard(ctx, 'Agent', { prompt: 'Find x.', subagent_type: 'fork', model: 'haiku' }), undefined, `${role} fork`);
   }
 });

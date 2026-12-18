@@ -1,5 +1,4 @@
 import { ChatCard, PhaseGroup } from './board';
-import { isRelayModel } from './relay/guard';
 import { HandoverLimits, limitFor } from './relay/limits';
 
 /** Chats quiet for longer than this raise nothing: an abandoned question from last week is not news. */
@@ -15,8 +14,8 @@ export interface Event {
   kind: 'wait' | 'stop' | 'noreply' | 'handover' | 'woken' | 'model';
 }
 
-/** What a chat raises now, with the project's name in front. */
-export function eventsOf(project: string, c: ChatCard, limits: HandoverLimits, now: number, noReplyMs = NO_REPLY_MS): Event[] {
+/** What a chat raises now, with the project's name in front; director is the model its phase's director runs on, if known. */
+export function eventsOf(project: string, c: ChatCard, limits: HandoverLimits, now: number, noReplyMs = NO_REPLY_MS, director?: string): Event[] {
   if (c.archived || now - (c.lastAt ?? 0) >= RECENT_MS) {
     return [];
   }
@@ -32,13 +31,28 @@ export function eventsOf(project: string, c: ChatCard, limits: HandoverLimits, n
   if (c.inRelay && c.contextNow >= limitFor(limits, c.role)) {
     out.push({ key: `handover:${c.id}`, card: c, kind: 'handover', text: `${name} is past the size limit (${Math.round(c.contextNow / 1000)}k) and should hand over.` });
   }
-  if (c.inRelay && c.model && !isRelayModel(c.model)) {
-    out.push({ key: `model:${c.id}:${c.model}`, card: c, kind: 'model', text: `${name} ran its last reply on ${c.model}, not Opus 5.5. Set Opus 5.5 in the chat's window.` });
+  if (c.inRelay && c.role !== 'director' && c.model && director && !sameModel(c.model, director)) {
+    out.push({ key: `model:${c.id}:${c.model}:${director}`, card: c, kind: 'model',
+      text: `${name} ran its last reply on ${c.model}, but its director runs ${director}. Set ${director} in the chat's window.` });
   }
   if (c.wokenWhileWaiting) {
     out.push({ key: `woken:${c.id}:${c.wokenWhileWaiting}`, card: c, kind: 'woken', text: `${name} got a chat message while waiting for you; check it did not act on it.` });
   }
   return out;
+}
+
+/** True for one model; older transcripts write Claude's with a dot: claude-opus-5.5. */
+function sameModel(a: string, b: string): boolean {
+  return a.replace(/\./g, '-') === b.replace(/\./g, '-');
+}
+
+/**
+ * The model each phase's newest director runs on, which its developers and
+ * auditors should run too. A new director with no reply yet has none, so its
+ * predecessor's model raises no false alert after a hand-over.
+ */
+export function directorModels(phases: PhaseGroup[]): Map<string, string | undefined> {
+  return new Map(phases.map(p => [p.name, p.columns.director.at(-1)?.model]));
 }
 
 /** "<chat> has not answered <chat> for N minutes.", once a reply is overdue. */

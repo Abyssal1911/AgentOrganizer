@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { ChatCard, PhaseGroup } from './board';
-import { countText, Event, eventsOf, EventTracker, stopEvents } from './events';
+import { countText, directorModels, Event, eventsOf, EventTracker, stopEvents } from './events';
 import { RelaySettings } from './relay/view';
 
 export interface Watched {
@@ -25,10 +25,13 @@ export class Notifier implements vscode.Disposable {
   }
 
   update(projects: Watched[], settings: RelaySettings, now = Date.now()): void {
-    const events = projects.flatMap(p => [
-      ...stopEvents(p.label, p.phases, now),
-      ...p.cards.flatMap(c => eventsOf(p.label, c, settings.limits, now, settings.noReplyMs)),
-    ]);
+    const events = projects.flatMap(p => {
+      const directors = directorModels(p.phases);
+      return [
+        ...stopEvents(p.label, p.phases, now),
+        ...p.cards.flatMap(c => eventsOf(p.label, c, settings.limits, now, settings.noReplyMs, c.phase && directors.get(c.phase))),
+      ];
+    });
     for (const e of this.tracker.update(events)) {
       void this.notify(e);
     }
