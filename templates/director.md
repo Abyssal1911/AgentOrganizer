@@ -33,7 +33,7 @@ A step prompt starts "Step <code>:" (the board moves its chat to that
 step), then a `## Goal` paragraph and a `## Done when` list of checks,
 then what to read first, what is out of scope, and a restated "done".
 Extras only where needed, each naming its risk: a probe before planning;
-time marks with 2x headroom; a line estimate (advisory, phase rule 6).
+time marks with 2x headroom; a line estimate.
 
 Start a quick step with "Step <code>-quick:" (or approve one with that code
 in your header); before approving its report, check its `git diff --stat`
@@ -41,10 +41,9 @@ against rule 1's bound.
 
 ## Creating a chat
 `create_session` with `title` `<phase> developer: <step>` (or
-`<phase> auditor <n>`), `relationship: "independent"`, `workspace` the
-project folder, `worktree: false`, no `model`. The prompt: the header, the
-step prompt (an auditor's under "What to audit"), the reading line, the
-charter's path.
+`<phase> auditor <n>`), `workspace` the project folder, `worktree: false`, no
+`model`. The prompt: the header, the step prompt (an auditor's under
+"What to audit"), the reading line, the charter's path.
 - developer: "Read `.claude/agent-organizer/developer.md`, `phase-rules.md` and `relay-protocol.md` first."
 - auditor: "Read `.claude/agent-organizer/auditor.md` and `phase-rules.md` first."
 

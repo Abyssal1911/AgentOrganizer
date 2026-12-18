@@ -28,7 +28,9 @@ export interface RelayCall {
   messageId?: string;
 }
 
-const CHAT_ID = /agent-host-session:\/\/ahp-session\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** A chat link; a sub-chat's names its session, then the chat in ?chat=. */
+const CHAT_ID = new RegExp(String.raw`agent-host-session://ahp-session/(${UUID})(?:\?(?:[^#\s]*&)?chat=(${UUID}))?`, 'i');
 
 /** send_message or create_session, whatever server prefix the host gives the tools. */
 export function relayCall(toolUse: any): RelayCall | undefined {
@@ -45,7 +47,8 @@ export function relayCall(toolUse: any): RelayCall | undefined {
 }
 
 export function chatIdOf(link: unknown): string | undefined {
-  return CHAT_ID.exec(String(link ?? ''))?.[1]?.toLowerCase();
+  const m = CHAT_ID.exec(String(link ?? ''));
+  return (m?.[2] ?? m?.[1])?.toLowerCase();
 }
 
 export function newMessage(key: string, at: number, call: RelayCall, changes: RelayMessage['changes']): RelayMessage {

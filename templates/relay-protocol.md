@@ -6,8 +6,8 @@ carries its step code after its role, an auditor its number:
 `[Z2 director → developer Z2a] reply-to: ...`,
 `[Z2 developer Z2a → director] reply-to: agent-host-session://ahp-session/1f0c...`.
 A quick step's code ends in "-quick" (`Z2c-quick`). Get your link once with
-`get_current_session`. Keep the header exact: the organizer files and shows
-every message by it.
+`get_current_session`. Keep the header exact: the organizer files every
+message by it.
 
 **A plan or a report** starts, on the line after the header, with the word
 "Plan" or "Report" ("Plan for Z2a", "Report, round 2"); no other message
@@ -20,7 +20,9 @@ answer (a closing approval, a holding reply) ends with the line
 `(no reply needed)`; any other one waits for its answer.
 
 **Who talks to whom.** The director creates the step and audit chats and
-talks to all of them; a developer or auditor talks to its director only.
+talks to all of them; a developer or auditor only to its director.
+Create independent chats (`relationship: "independent"`); sub-chats work
+but are not preferred.
 
 **Asking the owner.** The director writes in its own chat: first the line
 `[<phase> director → owner]`, then numbered questions, then ends its turn

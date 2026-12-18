@@ -37,7 +37,7 @@ test('an archived chat is in no status row and not in the Running list', () => {
 });
 
 test("an archived chat's card shrinks to its name, lines, Open chat and cost; its arrow expands it, as the owner left it", () => {
-  const archived = card('gone', { archived: true, vscodeChatId: 'abc' });
+  const archived = card('gone', { archived: true, vscodeLink: 'agent-host-session://ahp-session/abc' });
   const { run, posted } = view();
   const small: FakeElement = run('card(c, "#2")', { c: archived });
   const [name, rest] = small.children as FakeElement[];

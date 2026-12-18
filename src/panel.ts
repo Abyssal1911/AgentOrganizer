@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { ChatCard, Override } from './board';
+import { ChatCard, openAction, Override } from './board';
 import { detect, phaseName, Role, ROLES } from './classify';
 import { mergeBranch, MergeOffer, mergeProposal, proposalStamp } from './merge';
 import { Notifier } from './notify';
@@ -341,11 +341,12 @@ ${plan.message}
     void vscode.window.showInformationMessage(`Hand-over prompt copied. Paste it into "${card.title}".`);
   }
 
-  /** Opens the chat in VS Code's chat window, or shows its last reply for chats VS Code doesn't hold. */
+  /** Opens the chat in VS Code's chat window, or shows its last reply for chats VS Code doesn't hold, or says it has neither. */
   private async open(card: ChatCard, lastReply?: string): Promise<void> {
-    if (card.vscodeChatId) {
+    const action = openAction(card, lastReply);
+    if ('link' in action) {
       try {
-        if (await vscode.env.openExternal(vscode.Uri.parse(`agent-host-session://ahp-session/${card.vscodeChatId}`))) {
+        if (await vscode.env.openExternal(vscode.Uri.parse(action.link))) {
           return;
         }
       } catch {
@@ -355,6 +356,8 @@ ${plan.message}
     if (lastReply) {
       const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: lastReply });
       await vscode.window.showTextDocument(doc, { preview: true });
+    } else {
+      void vscode.window.showInformationMessage(`"${card.title}" has no VS Code chat to open and no reply yet.`);
     }
   }
 

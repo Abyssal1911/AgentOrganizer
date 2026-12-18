@@ -20,7 +20,8 @@ export interface RelayEntry {
 interface End {
   /** The card's transcript id, when the chat is on the board. */
   id?: string;
-  chatId?: string;
+  /** The link VS Code opens the chat by. */
+  link?: string;
   title: string;
   role: string;
 }
@@ -252,8 +253,8 @@ function links(entries: RelayEntry[]): Record<string, string[]> {
 
 function end(card: ChatCard | undefined, headerRole: string | undefined, chatId: string | undefined): End {
   return card
-    ? { id: card.id, chatId: card.vscodeChatId, title: card.title, role: card.role }
-    : { chatId, title: headerRole ? `a ${headerRole} chat` : 'another chat', role: headerRole ?? 'other' };
+    ? { id: card.id, link: card.vscodeLink, title: card.title, role: card.role }
+    : { link: chatId && `agent-host-session://ahp-session/${chatId}`, title: headerRole ? `a ${headerRole} chat` : 'another chat', role: headerRole ?? 'other' };
 }
 
 function summary(text: string): string {

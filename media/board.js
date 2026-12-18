@@ -354,7 +354,7 @@ function archivedCard(/** @type {HTMLElement} */ box, /** @type {any} */ c, /** 
 
 /** Opens the chat in VS Code, or shows its last reply when it has no VS Code chat. */
 function openButton(/** @type {any} */ c) {
-  return button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id }));
+  return button(c.vscodeLink ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id }));
 }
 
 /** The arrow on an archived chat's card: expands it to the full card, or shrinks it again; kept across restarts. */
