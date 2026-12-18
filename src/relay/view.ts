@@ -20,7 +20,8 @@ export interface RelayEntry {
 interface End {
   /** The card's transcript id, when the chat is on the board. */
   id?: string;
-  chatId?: string;
+  /** The link VS Code opens the chat by. */
+  link?: string;
   title: string;
   role: string;
 }
@@ -51,6 +52,8 @@ export interface Charter {
   stepHours?: number | null;
   stepsPerRun?: number;
   costUsd?: number | null;
+  /** Its Limits section still grants a context exemption or names a hard cap, both gone since 0.9.3 (copied from an old charter). */
+  retiredLimits?: boolean;
   /** Relative to the project. */
   file: string;
 }
@@ -127,14 +130,20 @@ export function readCharter(project: string, phase: string): Charter {
   const line = /^\s*Status:\s*(.+)$/im.exec(text)?.[1].trim();
   const rounds = Number(/review rounds[^:\n]*:\s*(\d+)/i.exec(text)?.[1]) || DEFAULT_ROUNDS;
   // A goal that still holds the template's "<...>" is not written yet.
-  const goal = (/^#+\s*goal\b.*\n([\s\S]*?)(?=^#|(?![\s\S]))/im.exec(text)?.[1] ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  const goal = section(text, 'goal');
   return {
     status: line && /^approved\b/i.test(line) ? 'approved' : 'draft', line, rounds, file,
     goal: /<[^>\n]+>/.test(goal) ? undefined : taskOf(goal),
     stepHours: cap(/time cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^([\d,]+(?:\.\d+)?)\s*(h|hours?|m|mins?|minutes?)\b/i, m => number(m[1])! / (/^m/i.test(m[2]) ? 60 : 1)),
     stepsPerRun: number(/steps per run[^:\n]*:\s*(\d+)/i.exec(text)?.[1]),
+    retiredLimits: /\bexemption\b|\bhard cap\b/i.test(section(text, 'limits')),
     costUsd: cap(/cost cap[^:\n]*:[ \t]*(.*)/i.exec(text)?.[1], /^\$\s*([\d,]+(?:\.\d+)?)|^([\d,]+(?:\.\d+)?)\s*(?:dollars?|usd)\b/i, m => number(m[1] ?? m[2])!),
   };
+}
+
+/** A "## <name>" section's text, comments left out. */
+function section(text: string, name: string): string {
+  return (new RegExp(String.raw`^#+\s*${name}\b.*\n([\s\S]*?)(?=^#|(?![\s\S]))`, 'im').exec(text)?.[1] ?? '').replace(/<!--[\s\S]*?-->/g, '');
 }
 
 /** A cap's value: "none" (or "no ...") is null, an amount in the pattern's units is read, anything else is undefined. */
@@ -229,6 +238,9 @@ function alerts(cards: ChatCard[], entries: RelayEntry[], charter: Charter, step
       out.push({ level: 'warn', text: `${c.title} is past the size limit (${Math.round(c.contextNow / 1000)}k); it should hand over.` });
     }
   }
+  if (charter.retiredLimits) {
+    out.push({ level: 'warn', text: 'The charter still mentions a context exemption or a hard cap. Neither exists any more: every chat hands over at its role\'s limit. Rewrite that line from the template.' });
+  }
   // A step's plan and report may each take the charter's rounds.
   for (const s of steps.filter(s => s.sent > 2 * charter.rounds)) {
     out.push({ level: 'stop', text: `${s.title} sent ${s.sent} plans and reports; the charter allows ${charter.rounds} review rounds for each.` });
@@ -252,8 +264,8 @@ function links(entries: RelayEntry[]): Record<string, string[]> {
 
 function end(card: ChatCard | undefined, headerRole: string | undefined, chatId: string | undefined): End {
   return card
-    ? { id: card.id, chatId: card.vscodeChatId, title: card.title, role: card.role }
-    : { chatId, title: headerRole ? `a ${headerRole} chat` : 'another chat', role: headerRole ?? 'other' };
+    ? { id: card.id, link: card.vscodeLink, title: card.title, role: card.role }
+    : { link: chatId && `agent-host-session://ahp-session/${chatId}`, title: headerRole ? `a ${headerRole} chat` : 'another chat', role: headerRole ?? 'other' };
 }
 
 function summary(text: string): string {

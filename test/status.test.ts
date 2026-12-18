@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ChatCard } from '../src/board';
-import { countText, eventsOf, EventTracker } from '../src/events';
+import { ChatCard, PhaseGroup } from '../src/board';
+import { countText, directorModels, eventsOf, EventTracker } from '../src/events';
 import { card as baseCard } from './helpers';
 
 // The Board view's script, which also exports for Node.
@@ -44,6 +44,14 @@ test('a chat removed from the strip stays off it until it does something new', (
   assert.equal(hiddenFromStrip(card('constructor'), hidden), false);
 });
 
+test('a chat removed while working comes back when it turns "Stalled?"; one removed while stalled stays off (B1 Audit 1)', () => {
+  const working = card('a', { turnOpen: true, lastAt: now - STALL_MS - min });
+  assert.equal(hiddenFromStrip(working, { a: { lastAt: working.lastAt, at: now - STALL_MS } }, now), false, 'removed while working, stalled now');
+  assert.equal(hiddenFromStrip(working, { a: { lastAt: working.lastAt, at: now - min } }, now), true, 'removed while already stalled');
+  assert.equal(hiddenFromStrip(card('b', { lastAt: now - STALL_MS - min }), { b: { lastAt: now - STALL_MS - min, at: now - STALL_MS } }, now), true, 'idle, not stalled');
+  assert.equal(hiddenFromStrip(working, { a: working.lastAt! }, now), true, 'saved before 0.9.11: no removal time');
+});
+
 test('the notifier raises one event per new fact, and again when a fact ends and comes back', () => {
   const tracker = new EventTracker();
   const waiting = card('w', { waitingForOwner: true });
@@ -77,15 +85,41 @@ test('the status bar counts waits and hand-overs, and hides with none', () => {
   assert.equal(countText(eventsOf('Game', card('e', { wokenWhileWaiting: 1 }), LIMITS, now)), undefined);
 });
 
-test('a relay chat whose last reply ran on a model other than Opus 5.5 raises an event, counted on the status bar', () => {
+test("a relay chat on another model than its phase's director raises an event naming both, counted on the status bar", () => {
+  // A GPT model as a Codex chat records it (handoff/B2/codex-probe.md).
+  for (const lead of ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-6.3-astra']) {
+    const other = lead === 'claude-opus-5-5' ? 'claude-sonnet-5-5' : 'claude-opus-5-5';
+    const events = (c: ChatCard) => eventsOf('Game', c, LIMITS, now, undefined, lead);
+    assert.deepEqual(events(card('m', { model: lead })), [], `a developer on ${lead}`);
+    const [event] = events(card('x', { model: other }));
+    assert.equal(event?.key, `model:x:${other}:${lead}`, `a developer on ${other} under ${lead}`);
+    assert.equal(event.text, `Game: x ran its last reply on ${other}, but its director runs ${lead}. Set ${lead} in the chat's window.`);
+    assert.equal(countText([event]), '1 on another model');
+    assert.equal(events(card('a', { role: 'auditor', model: other }))[0]?.kind, 'model', `an auditor on ${other} under ${lead}`);
+    // The director is the measure, never flagged; a chat outside the relay or with no reply yet is not compared.
+    assert.deepEqual(events(card('d', { role: 'director', model: other })), []);
+    assert.deepEqual(events(card('o', { model: other, inRelay: false })), []);
+    assert.deepEqual(events(card('n')), []);
+  }
+  // Older transcripts write the model with a dot.
+  assert.deepEqual(eventsOf('Game', card('dot', { model: 'claude-opus-5.5' }), LIMITS, now, undefined, 'claude-opus-5-5'), []);
+  // No director, or one whose model is not known yet: nothing to compare with.
+  assert.deepEqual(eventsOf('Game', card('f', { model: 'claude-fable-5' }), LIMITS, now), []);
   const tracker = new EventTracker();
-  const fable = card('f', { model: 'claude-fable-5' });
-  const first = tracker.update([fable, card('o', { model: 'claude-opus-5-5' }), card('d', { model: 'claude-opus-5.5' }), card('n'),
-    card('x', { model: 'claude-fable-5', inRelay: false })].flatMap(c => eventsOf('Game', c, LIMITS, now)));
-  assert.deepEqual(first.map(e => e.key), ['model:f:claude-fable-5']);
-  assert.match(first[0].text, /^Game: f ran its last reply on claude-fable-5, not Opus 5\.5/);
-  assert.equal(countText(first), '1 on another model');
-  assert.equal(tracker.update(eventsOf('Game', fable, LIMITS, now)).length, 0);
+  assert.equal(tracker.update(eventsOf('Game', card('f', { model: 'claude-fable-5' }), LIMITS, now, undefined, 'claude-opus-5-5')).length, 1);
+  assert.equal(tracker.update(eventsOf('Game', card('f', { model: 'claude-fable-5' }), LIMITS, now, undefined, 'claude-opus-5-5')).length, 0);
+});
+
+test('the newest director of a phase sets the model; a new director with no reply yet sets none, so no false alert after a hand-over', () => {
+  const group = (directors: ChatCard[]): PhaseGroup => ({ name: 'Z2', steps: [], lastAt: now, costUsd: 0, columns: { director: directors, developer: [], auditor: [] } });
+  const old = card('d1', { role: 'director', phase: 'Z2', model: 'claude-opus-5-5' });
+  assert.deepEqual([...directorModels([group([])])], [['Z2', undefined]]);
+  assert.equal(directorModels([group([old])]).get('Z2'), 'claude-opus-5-5');
+  assert.equal(directorModels([group([old, card('d2', { role: 'director', phase: 'Z2', model: 'claude-sonnet-5-5' })])]).get('Z2'), 'claude-sonnet-5-5');
+  // The successor on Sonnet has not replied yet: its predecessor's Opus must not flag a developer on Sonnet.
+  const fresh = directorModels([group([old, card('d2', { role: 'director', phase: 'Z2' })])]).get('Z2');
+  assert.equal(fresh, undefined);
+  assert.deepEqual(eventsOf('Game', card('x', { model: 'claude-sonnet-5-5' }), LIMITS, now, undefined, fresh), []);
 });
 
 test('an archived chat raises no event and counts in no pop-up or status-bar total', () => {

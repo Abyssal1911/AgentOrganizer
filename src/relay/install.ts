@@ -1,10 +1,12 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type { HandoverLimits } from './limits';
+import { PROJECTS_FILE, TEMP_FILE } from './phase';
 
 /**
  * What "Set up project for phase relay" puts into a project, without the UI:
- * the templates, the hook scripts, the hooks in .claude/settings.local.json,
+ * the templates, the hook scripts, the hooks in .claude/settings.local.json and .codex/hooks.json,
  * and the project rules that conflict with delegated approval.
  */
 
@@ -18,8 +20,12 @@ const LIB_DIR = `${ORGANIZER_DIR}/lib`;
 const HOOK_MARK = 'agent-organizer';
 /** Where the setup installs the hooks. */
 export const SETTINGS_FILE = '.claude/settings.local.json';
+/** Where the setup installs a Codex chat's hooks; Codex runs a trusted folder's own (B2a probe). */
+export const CODEX_HOOKS_FILE = '.codex/hooks.json';
 /** The tools the hooks look at: the hard rules, a stopped relay (the agent host's chat tools), and the model of subagents. */
 const HOOKED_TOOLS = 'Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|Agent|mcp__.*__send_message|mcp__.*__create_session';
+/** The same in Codex, which names its shell and apply_patch Bash and the agent host's tools by bare name (B2e2). */
+const CODEX_HOOKED_TOOLS = 'Bash|(mcp__.*__)?send_message|(mcp__.*__)?create_session';
 
 export interface FileChange {
   /** Relative to the project, with forward slashes. */
@@ -46,9 +52,10 @@ export function templateChanges(templatesDir: string, project: string, defaults?
 
 /**
  * The hook script and every compiled module it requires, as files under the
- * project's lib folder, laid out as in out/src so the requires still resolve.
+ * project's lib folder, laid out as in out/src so the requires still resolve,
+ * the owner's project folders, where its relay chats may write, and the temp folder they share.
  */
-export function hookLibrary(srcRoot: string, project: string): FileChange[] {
+export function hookLibrary(srcRoot: string, project: string, folders: string[] = []): FileChange[] {
   const files = new Set<string>();
   const visit = (file: string) => {
     if (files.has(file)) {
@@ -63,14 +70,15 @@ export function hookLibrary(srcRoot: string, project: string): FileChange[] {
   visit(path.join(srcRoot, 'relay', 'hooks.js'));
   const changes = [...files].map(f => change(project, `${LIB_DIR}/${path.relative(srcRoot, f).replace(/\\/g, '/')}`, fs.readFileSync(f, 'utf8')));
   // CommonJS even inside a project whose package.json says "type": "module".
-  changes.push(change(project, `${LIB_DIR}/package.json`, '{ "type": "commonjs" }\n'));
+  changes.push(change(project, `${LIB_DIR}/package.json`, '{ "type": "commonjs" }\n'), ...projectLists(project, folders));
   return changes;
 }
 
-/** The hook commands for a project; forward slashes work in every shell Claude Code uses. */
-export function hookCommands(project: string, limits: HandoverLimits): { pre: string; post: string; stop: string } {
-  const script = path.join(project, LIB_DIR, 'relay', 'hooks.js').replace(/\\/g, '/');
-  return { pre: `node "${script}" pre`, post: `node "${script}" post`, stop: `node "${script}" stop ${Object.entries(limits).map(([role, n]) => `${role}=${n}`).join(' ')}` };
+/** The hook commands for a project, a Codex chat's marked codex; forward slashes work in every shell Claude Code and Codex use. */
+export function hookCommands(project: string, limits: HandoverLimits, codex = false): { pre: string; post: string; stop: string } {
+  const run = `node "${path.join(project, LIB_DIR, 'relay', 'hooks.js').replace(/\\/g, '/')}"`;
+  const flag = codex ? ' codex' : '';
+  return { pre: `${run} pre${flag}`, post: `${run} post${flag}`, stop: `${run} stop${flag} ${Object.entries(limits).map(([role, n]) => `${role}=${n}`).join(' ')}` };
 }
 
 /** A settings hook entry the organizer installed. */
@@ -82,13 +90,14 @@ function ours(entry: any): boolean {
  * The settings with the relay's hooks in place of any earlier ones of the
  * organizer; everything else is kept as it was.
  */
-export function withHooks(settings: Record<string, any>, commands: ReturnType<typeof hookCommands>): Record<string, any> {
+export function withHooks(settings: Record<string, any>, commands: ReturnType<typeof hookCommands>, codex = false): Record<string, any> {
+  const tools = codex ? CODEX_HOOKED_TOOLS : HOOKED_TOOLS;
   const hooks: Record<string, any[]> = { ...(settings.hooks ?? {}) };
   const add = (event: string, entry: object) => {
     hooks[event] = [...(hooks[event] ?? []).filter(e => !ours(e)), entry];
   };
-  add('PreToolUse', { matcher: HOOKED_TOOLS, hooks: [{ type: 'command', command: commands.pre }] });
-  add('PostToolUse', { matcher: HOOKED_TOOLS, hooks: [{ type: 'command', command: commands.post }] });
+  add('PreToolUse', { matcher: tools, hooks: [{ type: 'command', command: commands.pre }] });
+  add('PostToolUse', { matcher: tools, hooks: [{ type: 'command', command: commands.post }] });
   // The hold waits up to 240 s (hold.ts): the timeout sits above it.
   add('Stop', { hooks: [{ type: 'command', command: commands.stop, timeout: 300 }] });
   return { ...settings, hooks };
@@ -106,7 +115,7 @@ export interface HookHealth {
  * write now. A hook that fails to start lets every call through without a
  * word to the owner, so the board shows this instead.
  */
-export function hookHealth(srcRoot: string, project: string, limits: HandoverLimits): HookHealth {
+export function hookHealth(srcRoot: string, project: string, limits: HandoverLimits, folders: string[] = []): HookHealth {
   if (!fs.existsSync(path.join(project, ORGANIZER_DIR))) {
     return { state: 'none', text: '' };
   }
@@ -120,8 +129,11 @@ export function hookHealth(srcRoot: string, project: string, limits: HandoverLim
   if (!installed || !fs.existsSync(path.join(project, LIB_DIR, 'relay', 'hooks.js'))) {
     return { state: 'missing', text: 'Hooks missing: the relay\'s rules are not enforced. Run "Update relay files".' };
   }
-  const stale = hookLibrary(srcRoot, project).some(c => c.state !== 'same')
-    || JSON.stringify(withHooks(settings, hookCommands(project, limits))) !== JSON.stringify(settings);
+  // A project set up before v0.9.9 has no Codex hooks: stale, so the owner updates it.
+  const codex = readJson(path.join(project, CODEX_HOOKS_FILE)) ?? {};
+  const stale = hookLibrary(srcRoot, project, folders).some(c => c.state !== 'same')
+    || JSON.stringify(withHooks(settings, hookCommands(project, limits))) !== JSON.stringify(settings)
+    || JSON.stringify(withHooks(codex, hookCommands(project, limits, true), true)) !== JSON.stringify(codex);
   return stale
     ? { state: 'stale', text: 'Hooks out of date: they run an older version of the organizer\'s rules. Run "Update relay files".' }
     : { state: 'ok', text: 'Hooks up to date.' };
@@ -197,12 +209,41 @@ export function ruleFiles(project: string, memoryDir: string): string[] {
   ];
 }
 
+/**
+ * Gives every set-up project among the given ones the owner's current folder
+ * list and temp folder; a project the list just dropped is among them, so its chats lose the
+ * dropped folders too. A failed write shows on the board as stale hooks.
+ */
+export function writeProjectLists(folders: string[], projects: string[]): void {
+  for (const project of new Set(projects)) {
+    if (fs.existsSync(path.join(project, LIB_DIR, 'relay', 'hooks.js'))) {
+      try {
+        writeChanges(project, projectLists(project, folders));
+      } catch {
+        // Left to the board's hook check.
+      }
+    }
+  }
+}
+
+function projectLists(project: string, folders: string[]): FileChange[] {
+  return [change(project, PROJECTS_FILE, JSON.stringify(folders, null, 2) + '\n'), change(project, TEMP_FILE, JSON.stringify(os.tmpdir()) + '\n')];
+}
+
 /** Writes the files, creating folders as needed. */
 export function writeChanges(project: string, changes: FileChange[]): void {
   for (const c of changes) {
     const target = path.join(project, c.file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, c.content);
+  }
+}
+
+function readJson(file: string): Record<string, any> | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return undefined;
   }
 }
 

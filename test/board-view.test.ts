@@ -37,7 +37,7 @@ test('an archived chat is in no status row and not in the Running list', () => {
 });
 
 test("an archived chat's card shrinks to its name, lines, Open chat and cost; its arrow expands it, as the owner left it", () => {
-  const archived = card('gone', { archived: true, vscodeChatId: 'abc' });
+  const archived = card('gone', { archived: true, vscodeLink: 'agent-host-session://ahp-session/abc' });
   const { run, posted } = view();
   const small: FakeElement = run('card(c, "#2")', { c: archived });
   const [name, rest] = small.children as FakeElement[];
@@ -63,6 +63,14 @@ test("an archived chat's card shrinks to its name, lines, Open chat and cost; it
   assert.deepEqual(buttons(live), ['Copy last reply', 'Show reply', 'Edit'], 'a live card has no arrow');
   const noChat: FakeElement = view().run('card(c, "")', { c: card('old', { archived: true }) });
   assert.deepEqual(buttons(noChat), ['▸', 'Show reply'], 'the label follows the full card');
+});
+
+test("a Codex relay chat's card says what the organizer cannot enforce there", () => {
+  const texts = (box: FakeElement) => box.text;
+  assert.match(texts(view().run('card(c, "")', { c: card('cx', { codex: true }) })),
+    /Codex chat: chats it creates get full access whatever its own setting; a chat it opens in a new folder waits until you press Trust; the organizer cannot keep its turn open while a background command runs\./);
+  assert.doesNotMatch(texts(view().run('card(c, "")', { c: card('cl') })), /Codex chat/);
+  assert.doesNotMatch(texts(view().run('card(c, "")', { c: card('own', { codex: true, inRelay: false }) })), /Codex chat/, "the owner's own Codex chats are left alone");
 });
 
 /** A phase's relay section with these alerts, one step and a running clock. */

@@ -2,6 +2,9 @@
 const CACHE_TTL_MS = 5 * 60 * 1000;
 /** The status strip shows chats active within this window. */
 const RECENT_MS = 24 * 3600 * 1000;
+/** What the relay cannot enforce in a Codex chat (B2a probe, B2e2), the owner's accepted limits. */
+const CODEX_LIMITS = 'Codex chat: chats it creates get full access whatever its own setting; a chat it opens in a new folder waits until you press Trust; '
+  + 'the organizer cannot keep its turn open while a background command runs.';
 
 /** @type {any} */
 let state;
@@ -164,7 +167,7 @@ function time(/** @type {number} */ at) {
 function statusStrip(/** @type {any} */ board) {
   const now = Date.now();
   const recent = liveCards(board).filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
-  const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden));
+  const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden, now));
   const strip = el('div', 'status');
   if (!cards.length) {
     strip.append(el('span', 'muted', recent.length
@@ -310,6 +313,12 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
     + `fresh input ${tokens(c.totals.input)}, output ${tokens(c.totals.output)}${c.model ? `, ${c.model}` : ''}`;
   box.append(nums);
 
+  if (c.codex && c.inRelay) {
+    const limits = el('div', 'nums muted', CODEX_LIMITS);
+    limits.title = "The relay's other rules hold in Codex chats too.";
+    box.append(limits);
+  }
+
   if (links?.length) {
     const linked = el('div', 'nums muted', `↔ ${links.join(', ')}`);
     linked.title = 'The chats this one exchanged relay messages with.';
@@ -354,7 +363,7 @@ function archivedCard(/** @type {HTMLElement} */ box, /** @type {any} */ c, /** 
 
 /** Opens the chat in VS Code, or shows its last reply when it has no VS Code chat. */
 function openButton(/** @type {any} */ c) {
-  return button(c.vscodeChatId ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id }));
+  return button(c.vscodeLink ? 'Open chat' : 'Show reply', () => vscode.postMessage({ type: 'open', id: c.id }));
 }
 
 /** The arrow on an archived chat's card: expands it to the full card, or shrinks it again; kept across restarts. */

@@ -62,3 +62,10 @@ test('the formats the board reads are still taught', () => {
     assert.match(text(name), format, name);
   }
 });
+
+test('every role that creates chats reads to prefer independent ones', () => {
+  const line = 'Create independent chats (`relationship: "independent"`); sub-chats work but are not preferred.';
+  for (const { role, reads } of ROLES.filter(r => r.role !== 'auditor')) {
+    assert.ok(reads.some(name => text(name).replace(/\s+/g, ' ').includes(line)), role);
+  }
+});

@@ -56,11 +56,11 @@ export function mirror(project: string, entries: RelayEntry[]): Map<string, stri
 
 function render(e: RelayEntry): string {
   const m = e.message;
-  const link = (id?: string) => (id ? ` (agent-host-session://ahp-session/${id})` : '');
+  const link = (to?: string) => (to ? ` (${to})` : '');
   const note = [
     `Mirrored by the Agent Organizer${m.cancelled ? '; the sender cancelled this message before it was read' : ''}.`,
-    `From: ${e.from.title}${link(e.from.chatId)}`,
-    `To: ${e.to.title}${link(e.to.chatId)}${m.kind === 'create' ? ', as the first message of a new chat' : ''}`,
+    `From: ${e.from.title}${link(e.from.link)}`,
+    `To: ${e.to.title}${link(e.to.link)}${m.kind === 'create' ? ', as the first message of a new chat' : ''}`,
     `Sent: ${new Date(m.at).toISOString()}`,
   ];
   return `<!--\n${note.join('\n')}\n-->\n\n${m.text.trim()}\n`;

@@ -11,9 +11,22 @@ export function phaseFolder(phase: string): string {
   return phaseOf(phase).replace(/[^A-Za-z0-9_.-]/g, '-');
 }
 
+/** The extension's temp folder, written into each set-up project: VS Code runs Codex and its hooks with TEMP set to a fresh sandbox folder (B2i). */
+export const TEMP_FILE = '.claude/agent-organizer/lib/temp.json';
+
+/** The temp folder the extension and every chat's hooks share; this process's own when the file is missing or broken. */
+export function tempFolder(project: string): string {
+  try {
+    const folder = JSON.parse(fs.readFileSync(path.join(project, TEMP_FILE), 'utf8'));
+    return typeof folder === 'string' && folder ? folder : os.tmpdir();
+  } catch {
+    return os.tmpdir();
+  }
+}
+
 /** Where agents put throwaway copies and probes, outside the project. */
 export function scratchDir(project: string, phase: string): string {
-  return path.join(os.tmpdir(), 'agent-organizer', path.basename(project), phase);
+  return path.join(tempFolder(project), 'agent-organizer', path.basename(project), phase);
 }
 
 /** Keeps handoff/ out of git status without touching the project's .gitignore. */
@@ -55,5 +68,18 @@ export function writeStop(project: string, phase: string, stop: RelayStop | unde
   } else if (readStop(project, phase)?.step !== stop.step) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(stop));
+  }
+}
+
+/** The owner's project folders, written by the extension into each set-up project for its hooks. */
+export const PROJECTS_FILE = '.claude/agent-organizer/lib/projects.json';
+
+/** The project folders a project's relay chats may write in; none when the file is missing or broken. */
+export function readProjects(project: string): string[] {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(project, PROJECTS_FILE), 'utf8'));
+    return Array.isArray(list) ? list.filter((f): f is string => typeof f === 'string') : [];
+  } catch {
+    return [];
   }
 }

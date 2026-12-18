@@ -35,9 +35,19 @@ function statusOf(/** @type {any} */ c, /** @type {number} */ now, /** @type {{d
   return 'idle';
 }
 
-/** A chat the owner removed from the strip stays off it until it does something new. */
-function hiddenFromStrip(/** @type {any} */ c, /** @type {Record<string, number>} */ hidden) {
-  return Object.hasOwn(hidden, c.id) && (c.lastAt ?? 0) <= hidden[c.id];
+/**
+ * A chat the owner removed from the strip stays off it until it does something new, or turns "Stalled?" after
+ * its removal. An entry is its last activity and when it was removed; one saved before 0.9.11 has no removal time.
+ */
+function hiddenFromStrip(/** @type {any} */ c, /** @type {Record<string, number | {lastAt: number, at: number}>} */ hidden, /** @type {number} */ now = Date.now()) {
+  const entry = Object.hasOwn(hidden, c.id) ? hidden[c.id] : undefined;
+  if (entry === undefined) {
+    return false;
+  }
+  const { lastAt, at } = typeof entry === 'number' ? { lastAt: entry, at: Infinity } : entry;
+  const lastAtNow = c.lastAt ?? 0;
+  const stalledSince = c.turnOpen ? lastAtNow + STALL_MS : Infinity;
+  return lastAtNow <= lastAt && !(stalledSince < now && stalledSince > at);
 }
 
 if (typeof module !== 'undefined') {

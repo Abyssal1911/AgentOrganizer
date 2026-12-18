@@ -5,6 +5,7 @@ import { mirror } from './relay/mirror';
 import { Resume } from './relay/limits';
 import { writeStop } from './relay/phase';
 import { readCharter, relayEntries, RelaySettings, relayViews } from './relay/view';
+import { CodexThread } from './codex';
 import { Project, ProjectStore } from './store';
 import { VsCodeChat } from './titles';
 
@@ -14,12 +15,12 @@ export class ProjectWatch {
   board: Board = { phases: [], unsorted: [], costUsd: 0 };
 
   constructor(readonly project: Project) {
-    this.store = new ProjectStore(project.dir);
+    this.store = new ProjectStore(project.dir, project.path);
   }
 
   /** Reads new transcript lines; rebuilds the board when anything changed, or when forced. Returns true then. */
-  update(titles: Map<string, VsCodeChat>, overrides: Record<string, Override>, settings: RelaySettings, resumes: Record<string, Resume>, force: boolean): boolean {
-    if (!this.store.refresh() && !force) {
+  update(titles: Map<string, VsCodeChat>, overrides: Record<string, Override>, settings: RelaySettings, resumes: Record<string, Resume>, codex: Map<string, CodexThread>, force: boolean): boolean {
+    if (!this.store.refresh(codex) && !force) {
       return false;
     }
     const stats = this.store.stats();

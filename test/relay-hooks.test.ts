@@ -76,7 +76,7 @@ test('a director is told to hand over at 150k, a developer and an auditor at 250
     const call = (name: string, first: string, size: number) =>
       stop({ session_id: name, transcript_path: transcript(dir, name, first, size) }, DEFAULT_LIMITS, state);
     assert.equal(call('dir', '[Z2 director]\nYou are the director', 149000), undefined);
-    assert.equal(call('dir', '[Z2 director]\nYou are the director', 160000), handoverPrompt(true, 160000, 150000));
+    assert.equal(call('dir', '[Z2 director]\nYou are the director', 160000), handoverPrompt(true, 160000, 150000, 'director'));
     for (const [name, first] of [['dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a'], ['aud', '[Z2 director → auditor 2] reply-to: x\nAudit 2']]) {
       assert.equal(call(name, first, 240000), undefined, name);
       assert.equal(call(name, first, 260000), handoverPrompt(true, 260000, 250000), name);
@@ -86,6 +86,14 @@ test('a director is told to hand over at 150k, a developer and an auditor at 250
       /read \.claude\/agent-organizer\/<role>\.md, phase-rules\.md and relay-protocol\.md \(an auditor: auditor\.md and phase-rules\.md\)/]) {
       assert.match(handoverPrompt(true, 260000, 250000), step, 'the notice carries the hand-over steps');
     }
+    // The owner opens a director's successor: a chat three creations deep cannot create chats (B2f).
+    const director = handoverPrompt(true, 160000, 150000, 'director');
+    assert.doesNotMatch(director, /create_session/);
+    for (const step of [/handoff\/<phase>\/handover-director-<n>\.md/, /Ask the owner to open your successor/, /"\[<phase> director → owner\]"/,
+      /"\[<phase> director → director\] reply-to: <your link>"/, /read \.claude\/agent-organizer\/director\.md, phase-rules\.md and relay-protocol\.md/, /send nothing more/]) {
+      assert.match(director, step);
+    }
+    assert.equal(handoverPrompt(true, 260000, 250000, 'auditor'), handoverPrompt(true, 260000, 250000), 'developers and auditors keep the notice');
     // After a hold block the flag stays set for the rest of the chain (Audit 1, finding 1): the chat is still told, once.
     const held = { session_id: 'dev2', transcript_path: path.join(dir, 'dev.jsonl'), stop_hook_active: true };
     assert.equal(stop(held, DEFAULT_LIMITS, state), handoverPrompt(true, 260000, 250000));
@@ -154,6 +162,11 @@ test('the package defaults are the hand-over limits the code uses, and the hard 
   assert.equal(settings['agentOrganizer.exemptCapTokens'], undefined);
 });
 
+test('only the owner sets the project folders: the setting is application-scoped, so a project\'s .vscode/settings.json cannot widen where chats write', () => {
+  const settings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')).contributes.configuration.properties;
+  assert.equal(settings['agentOrganizer.projectFolders']?.scope, 'application');
+});
+
 test('only a turn that created its own successor is not told to hand over; any other chat it created does not count', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
   try {
@@ -180,6 +193,9 @@ test('only a turn that created its own successor is not told to hand over; any o
     assert.match(call('d1', director, '[Z2 director → developer Z2b] reply-to: x\n\nStep Z2b: ...', 260000) ?? '', /past the 150k limit\. Hand over now/);
     assert.match(call('d3', director, '[Z2 director → auditor 5] reply-to: x', 260000) ?? '', /Hand over now/);
     assert.match(call('d4', director, '[Z1 director → director] reply-to: x', 260000) ?? '', /Hand over now/, "another phase's director");
+    // Audit 5, should-fix 1: another step's developer or another auditor is no successor.
+    assert.match(call('v2', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a', '[Z2 developer Z2b → developer Z2b] reply-to: x', 260000) ?? '', /Hand over now/);
+    assert.match(call('a2', '[Z2 director → auditor 2] reply-to: x\nAudit 2', '[Z2 auditor 3 → auditor 3] reply-to: x', 260000) ?? '', /Hand over now/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -238,9 +254,9 @@ test('the hook places chats by both header formats: v0.6.0 (phase only) and with
     const auditor = transcript(dir, 'aud', '[A2 director → auditor 2] reply-to: agent-host-session://ahp-session/abc\nAudit 2.');
     const named = transcript(dir, 'named', '[Sandbox director → developer s1] reply-to: x\nBuild it.');
     assert.deepEqual(relayChat(old, state), { role: 'developer', phase: 'A2' });
-    assert.deepEqual(relayChat(coded, state), { role: 'developer', phase: 'A2' });
-    assert.deepEqual(relayChat(auditor, state), { role: 'auditor', phase: 'A2' });
-    assert.deepEqual(relayChat(named, state), { role: 'developer', phase: 'Sandbox' });
+    assert.deepEqual(relayChat(coded, state), { role: 'developer', phase: 'A2', step: 'A2c' });
+    assert.deepEqual(relayChat(auditor, state), { role: 'auditor', phase: 'A2', step: '2' });
+    assert.deepEqual(relayChat(named, state), { role: 'developer', phase: 'Sandbox', step: 's1' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -280,7 +296,8 @@ test('a stopped relay: the director may not message or create chats, and each ch
     assert.equal(fs.existsSync(stopFile(repo, 'Z2')), false);
     assert.equal(call(director, 'd', 'mcp__host__send_message').pre, undefined);
   } finally {
-    writeStop(repo, 'Z2', undefined);
+    // The stop lives in the scratch folder, agent-organizer/stop-<pid>/Z2 in the temp folder: remove it all.
+    fs.rmSync(path.dirname(path.dirname(stopFile(repo, 'Z2'))), { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -289,18 +306,21 @@ function readFileSync(file: string): string {
   return fs.readFileSync(file, 'utf8');
 }
 
-test('a chat creates chats only while its last reply ran on Opus 5.5, read from its transcript', () => {
+test('a director on Opus 5.5, on another Claude model or on a GPT model creates chats and subagents naming no model', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hooks-'));
   const state = path.join(dir, 'state');
   try {
-    const on = (model: string) => ({ type: 'assistant', message: { id: `m-${model}`, model, stop_reason: 'tool_use', content: [], usage: { input_tokens: 10, output_tokens: 5 } } });
-    const first = user('[Z2 director]\nYou are the director of phase Z2.');
-    const create = (name: string, rows: object[]) => preToolUse({ session_id: name, transcript_path: write(dir, name, [first, ...rows]),
-      tool_name: 'mcp__host__create_session', tool_input: { prompt: '[Z2 director → developer Z2a] reply-to: x' } }, project, state);
-    // Claude Code saves a call only after its hook, so the check reads the previous call: right after a switch the
-    // first try is blocked and told to try once more, and the retry reads the switched call.
-    assert.match(create('fable', [on('claude-opus-5-5'), on('claude-fable-5')]) ?? '', /runs on claude-fable-5.*create the chat again once/);
-    assert.equal(create('opus', [on('claude-fable-5'), on('claude-opus-5-5'), on('<synthetic>')]), undefined);
+    // A GPT model as a Codex chat records it (handoff/B2/codex-probe.md).
+    for (const model of ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-6.3-astra']) {
+      const on = { type: 'assistant', message: { id: `m-${model}`, model, stop_reason: 'tool_use', content: [], usage: { input_tokens: 10, output_tokens: 5 } } };
+      const transcript_path = write(dir, model, [user('[Z2 director]\nYou are the director of phase Z2.'), on]);
+      const call = (tool_name: string, tool_input: Record<string, unknown>) => preToolUse({ session_id: model, transcript_path, tool_name, tool_input }, project, state);
+      const prompt = '[Z2 director → developer Z2a] reply-to: x';
+      assert.equal(call('mcp__host__create_session', { prompt }), undefined, `create_session on ${model}`);
+      assert.match(call('mcp__host__create_session', { prompt, model }) ?? '', /name no model/, `create_session naming ${model}`);
+      assert.equal(call('Agent', { prompt: 'Find x.' }), undefined, `Agent on ${model}`);
+      assert.match(call('Agent', { prompt: 'Find x.', model: 'opus' }) ?? '', /name no model/, `Agent naming opus on ${model}`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

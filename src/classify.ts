@@ -87,6 +87,12 @@ export function parseHeader(text: string): RelayHeader | undefined {
   };
 }
 
+/** The code after each role of a tag, if any; with no arrow, the one role's on both sides. */
+export function headerSteps(text: string): { from?: string; to?: string } | undefined {
+  const tag = TAG.exec(text);
+  return tag ? { from: tag[3], to: tag[4] ? tag[5] : tag[3] } : undefined;
+}
+
 /** The step a prompt starts: a relay header's code, or "Step X: ..." at the very start. */
 export function promptStep(prompt: string): string | undefined {
   const header = parseHeader(prompt);

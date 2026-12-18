@@ -1,24 +1,26 @@
 import { createHash } from 'crypto';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
-import { detect } from '../classify';
+import { detect, headerSteps, parseHeader } from '../classify';
+import { codexCwd, codexRows, codexTagRow } from '../codex';
 import { JsonlTail } from '../jsonl';
 import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
 import { guard, GuardContext, isSuccessor } from './guard';
 import { hold, HOLD_WAIT, HoldOptions } from './hold';
 import { DEFAULT_LIMITS, HandoverLimits, limitFor, REMIND_TOKENS } from './limits';
-import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
+import { AgentRole, phaseFolder, readProjects, readStop, scratchDir, tempFolder } from './phase';
 
 /**
  * The phase relay's hooks, run by Claude Code in the project's VS Code chats
- * (the setup command installs them in .claude/settings.local.json):
+ * (the setup command installs them in .claude/settings.local.json), and by Codex
+ * with the word codex after the mode (in .codex/hooks.json):
  *   pre          PreToolUse: the phase's hard rules (guard.ts) for relay chats.
  *   post         PostToolUse: tells each chat, once, that the relay stopped for the owner.
  *   stop director=<n> developer=<n> auditor=<n>  Stop: a relay chat past its role's
  *                hand-over limit is told to hand over, and again at each further 100k;
- *                first, a relay chat with a background run or timer pending is held awake (hold.ts).
+ *                first, a relay chat with a background run or timer pending is held awake (hold.ts);
+ *                a Codex chat is not: it has no background notice to wait for.
  * A relay chat carries a relay tag in its first message, or checked in with
  * one at the start of a reply; the owner's other chats are left alone.
  */
@@ -30,11 +32,15 @@ export interface HookInput {
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   tool_use_id?: string;
+  /** A Codex chat: its transcript is its rollout. Set from the hook command, not by Codex. */
+  codex?: boolean;
 }
 
 export interface RelayChat {
   role: AgentRole;
   phase: string;
+  /** The chat's own step code or auditor number, if it carries one. */
+  step?: string;
 }
 
 /** How far a transcript was searched for its tag, kept between hook runs. */
@@ -44,15 +50,15 @@ interface Scan {
   chat?: RelayChat;
 }
 
-const STATE_DIR = path.join(os.tmpdir(), 'agent-organizer', 'hooks');
 /** The agent host's tools that message or create chats, whatever server prefix they carry. */
 const CHAT_TOOLS = /(^|__)(send_message|create_session)$/;
 /**
  * The chat's relay role and phase: from the tag in its first message, or the
  * tag it checked in with. Each run reads only what was added since the last.
  */
-export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat | undefined {
-  const scanFile = path.join(stateDir, `scan-${createHash('sha1').update(transcript).digest('hex')}.json`);
+export function relayChat(transcript: string, stateDir: string, codex = false): RelayChat | undefined {
+  // "scan2": chats saved before 0.9.11 have no step code, which the successor check needs.
+  const scanFile = path.join(stateDir, `scan2-${createHash('sha1').update(transcript).digest('hex')}.json`);
   let scan: Scan = { offset: 0, sawPrompt: false };
   try {
     scan = JSON.parse(fs.readFileSync(scanFile, 'utf8'));
@@ -82,7 +88,8 @@ export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat |
   } catch {
     return undefined;
   }
-  for (const r of new JsonlTail(transcript).parse(text)) {
+  const rows = new JsonlTail(transcript).parse(text);
+  for (const r of codex ? rows.map(codexTagRow) : rows) {
     if (r.isSidechain) {
       continue;
     }
@@ -95,7 +102,9 @@ export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat |
     }
     const found = tag ? detect(tag) : undefined;
     if (found?.tagged && found.role !== 'other' && found.phase) {
-      scan.chat = { role: found.role, phase: found.phase };
+      const steps = headerSteps(tag);
+      const step = parseHeader(tag)?.to === 'owner' ? steps?.from : steps?.to;
+      scan.chat = { role: found.role, phase: found.phase, ...(step ? { step } : {}) };
       break;
     }
   }
@@ -108,16 +117,20 @@ function guardContext(chat: RelayChat, input: HookInput, project: string): Guard
   return {
     role: chat.role,
     phase: chat.phase,
+    step: chat.step,
     project,
     scratch: scratchDir(project, phaseFolder(chat.phase)),
-    memory: path.join(path.dirname(input.transcript_path), 'memory'),
+    // A Codex chat has no Claude memory folder; beside its rollout is not one.
+    memory: input.codex ? scratchDir(project, phaseFolder(chat.phase)) : path.join(path.dirname(input.transcript_path), 'memory'),
     handoff: path.join(project, 'handoff', phaseFolder(chat.phase)),
+    projects: readProjects(project),
+    cwd: input.codex ? input.cwd : undefined,
   };
 }
 
 /** The reason to block a tool call, or undefined. */
-export function preToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
+export function preToolUse(input: HookInput, project: string, stateDir: string): string | undefined {
+  const chat = relayChat(input.transcript_path, stateDir, input.codex);
   if (!chat || !input.tool_name) {
     return undefined;
   }
@@ -126,19 +139,12 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
     return `Blocked by the Agent Organizer: ${stopped.reason} The relay is stopped for the owner: stop for the owner as `
       + '.claude/agent-organizer/relay-protocol.md says. The owner resumes the relay from the Agent Organizer board.';
   }
-  const ctx = guardContext(chat, input, project);
-  if (/(^|__)create_session$/.test(input.tool_name)) {
-    // Claude Code saves this call only after the hook, so this reads the previous call's model.
-    const log = new ChatLog(input.transcript_path, input.session_id);
-    log.update();
-    ctx.model = log.stats.model;
-  }
-  return guard(ctx, input.tool_name, input.tool_input ?? {});
+  return guard(guardContext(chat, input, project), input.tool_name, input.tool_input ?? {});
 }
 
 /** What the chat is told after a tool call: that the relay stopped (once). */
-export function postToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
+export function postToolUse(input: HookInput, project: string, stateDir: string): string | undefined {
+  const chat = relayChat(input.transcript_path, stateDir, input.codex);
   if (!chat) {
     return undefined;
   }
@@ -171,12 +177,14 @@ function stopNotice(chat: RelayChat, input: HookInput, project: string, stateDir
  * once, then again at each further 100k. Its told-file holds the last step it
  * was told; back under the limit (summarised, say), the file goes.
  */
-export function stop(input: HookInput, limits: HandoverLimits, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
+export function stop(input: HookInput, limits: HandoverLimits, stateDir: string): string | undefined {
+  const chat = relayChat(input.transcript_path, stateDir, input.codex);
   if (!chat) {
     return undefined;
   }
-  const log = new ChatLog(input.transcript_path, input.session_id);
+  const log = input.codex
+    ? new ChatLog([{ file: input.transcript_path, reader: () => codexRows(input.session_id) }], input.session_id)
+    : new ChatLog(input.transcript_path, input.session_id);
   log.update();
   const size = log.stats.contextNow;
   const limit = limitFor(limits, chat.role);
@@ -194,20 +202,30 @@ export function stop(input: HookInput, limits: HandoverLimits, stateDir = STATE_
   fs.writeFileSync(told, String(step));
   // A turn that created its own successor has handed over already; any other chat it created does not count.
   const turn = log.stats.busy.at(-1)?.from ?? 0;
-  return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn && isSuccessor(m.text, chat.role, chat.phase)) ? undefined : handoverPrompt(true, size, limit);
+  return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn && isSuccessor(m.text, chat)) ? undefined : handoverPrompt(true, size, limit, chat.role);
 }
 
 /** Only relay chats are held; the owner's own chats behave as before (owner's answer, B1c). */
-export async function holdRelayChat(input: HookInput, project: string, opts: HoldOptions = HOLD_WAIT, stateDir = STATE_DIR): Promise<string | undefined> {
-  return relayChat(input.transcript_path, stateDir) ? hold(input, project, opts) : undefined;
+export async function holdRelayChat(input: HookInput, project: string, opts: HoldOptions, stateDir: string): Promise<string | undefined> {
+  return relayChat(input.transcript_path, stateDir, input.codex) ? hold(input, project, opts) : undefined;
 }
 
-/** What a chat past the size limit is told: a relay chat hands over itself; any other writes a note for a fresh chat. */
-export function handoverPrompt(inRelay: boolean, size: number, limitTokens: number): string {
+/**
+ * What a chat past the size limit is told: a relay chat hands over itself; any other writes a note for a fresh chat.
+ * The owner opens a director's successor: a chat three creations deep cannot create chats (spawn depth 3, B1).
+ */
+export function handoverPrompt(inRelay: boolean, size: number, limitTokens: number, role?: string): string {
   const where = `This chat is at ${Math.round(size / 1000)}k tokens, past the ${Math.round(limitTokens / 1000)}k limit. `;
+  const note = (who: string) => `${where}Hand over now. 1) Write a handover note as handoff/<phase>/handover-${who}-<n>.md, the next free number: `
+    + 'the state, decisions and why, open items, the exact next action, and the files to read (point to them; do not retell them). ';
+  if (inRelay && role === 'director') {
+    return note('director') + '2) Ask the owner to open your successor (a chat three creations deep cannot create chats): in your own chat, '
+      + 'the line "[<phase> director → owner]", then the prompt to paste into a new chat: "[<phase> director → director] reply-to: <your link>", '
+      + 'then "You continue as the director; read .claude/agent-organizer/director.md, phase-rules.md and relay-protocol.md, then the charter '
+      + 'and <your note>; then tell <each chat you talk to, with its link> your new link". 3) Then end your turn and send nothing more.';
+  }
   return inRelay
-    ? `${where}Hand over now. 1) Write a handover note as handoff/<phase>/handover-<role>-<n>.md, the next free number: `
-      + 'the state, decisions and why, open items, the exact next action, and the files to read (point to them; do not retell them). '
+    ? note('<role>')
       + '2) Create your successor with create_session: your title plus " (2)", " (3)" and so on, relationship "independent", '
       + 'workspace this project folder, worktree false, no model; its prompt starts with "[<phase> <role> → <role>] reply-to: <your link>" '
       + '(your step code after each role, if you carry one), then "You continue as the <role>; read .claude/agent-organizer/<role>.md, '
@@ -231,24 +249,33 @@ function main(): void {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', d => { raw += d; });
   process.stdin.on('end', async () => {
-    const [mode, ...args] = process.argv.slice(2);
-    const input = JSON.parse(raw) as HookInput;
+    const [mode, ...rest] = process.argv.slice(2);
+    const codex = rest[0] === 'codex';
+    const args = codex ? rest.slice(1) : rest;
+    const input: HookInput = { ...JSON.parse(raw), codex };
+    // A Codex hook's cwd is the command's workdir; the chat's folder is in its rollout.
+    const project = (codex ? codexCwd(input.transcript_path) : process.env.CLAUDE_PROJECT_DIR) || input.cwd || process.cwd();
+    // In the temp folder the extension shares, which a Codex chat's TEMP is not (B2i).
+    const state = path.join(tempFolder(project), 'agent-organizer', 'hooks');
     if (mode === 'pre') {
-      const reason = preToolUse(input, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
-      if (reason) {
+      const reason = preToolUse(input, project, state);
+      if (reason && codex) {
+        // Codex on Windows runs the hook in PowerShell, which turns exit code 2 into 1: the call would go through (B2e2).
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
+      } else if (reason) {
         // Exit code 2 blocks the call and shows the reason to the chat.
         process.stderr.write(reason);
         process.exitCode = 2;
       }
     } else if (mode === 'post') {
-      const reason = postToolUse(input, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+      const reason = postToolUse(input, project, state);
       if (reason) {
-        process.stdout.write(JSON.stringify({ decision: 'block', reason }));
+        // In Codex a block would replace the call's output; context is added beside it (B2e2).
+        process.stdout.write(JSON.stringify(codex ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reason } } : { decision: 'block', reason }));
       }
     } else if (mode === 'stop') {
-      const project = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-      const held = await holdRelayChat(input, project);
-      const reason = held ? `Agent Organizer: ${held}` : stop(input, limitArgs(args));
+      const held = codex ? undefined : await holdRelayChat(input, project, HOLD_WAIT, state);
+      const reason = held ? `Agent Organizer: ${held}` : stop(input, limitArgs(args), state);
       if (reason) {
         process.stdout.write(JSON.stringify({ decision: 'block', reason }));
       }

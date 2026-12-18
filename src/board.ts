@@ -29,6 +29,8 @@ export interface ChatCard {
   phaseGuessed: boolean;
   overridden: boolean;
   archived: boolean;
+  /** A Codex chat: the card names what the relay cannot enforce there. */
+  codex?: boolean;
   /** A director or auditor changed project files outside its phase's handoff folder (any file, with no phase). */
   editedProject: boolean;
   /** The first message carries a relay tag: the chat is part of a phase relay. */
@@ -42,8 +44,10 @@ export interface ChatCard {
   turnOpen: boolean;
   /** The chat's turns: the step clock counts the time some chat of the phase is busy. */
   busy: ChatStats['busy'];
-  /** Set when the chat lives in VS Code's chat window. */
+  /** Set when the chat lives in VS Code's chat window: its own id, a sub-chat's too. */
   vscodeChatId?: string;
+  /** The link VS Code opens the chat by; a sub-chat's names its parent session and ?chat=. */
+  vscodeLink?: string;
   /** The chat that set this one up: the VS Code chat id in its first message's reply-to link. */
   replyTo?: string;
   model?: string;
@@ -135,10 +139,21 @@ export function buildBoard(
   };
 }
 
+/** What the card's Open button does: open the chat, else show its last reply, else say it has neither. */
+export function openAction(card: ChatCard, lastReply: string | undefined): { link: string } | { reply: string } | { none: true } {
+  return card.vscodeLink ? { link: card.vscodeLink } : lastReply ? { reply: lastReply } : { none: true };
+}
+
+/** The link VS Code opens a chat by, measured in B2c: a sub-chat's is its session's with ?chat=<its id>. */
+function chatLink(vs: VsCodeChat | undefined): string | undefined {
+  const base = 'agent-host-session://ahp-session/';
+  return !vs?.chatId ? undefined : vs.parentId ? `${base}${vs.parentId}?chat=${vs.chatId}` : base + vs.chatId;
+}
+
 function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined, history: Completed[]): ChatCard {
   // A tag in the first message places the chat; else the tag it checked in with; else its opening words.
   const opening = detect(s.firstPrompt);
-  const found = opening.tagged || !s.checkIn ? opening : detect(s.checkIn);
+  const found = (opening.tagged && opening.phase) || !s.checkIn ? opening : detect(s.checkIn);
   const role = o?.role ?? found.role;
   const phase = o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined);
   return {
@@ -151,7 +166,8 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     phase,
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
-    archived: vs?.archived ?? false,
+    archived: vs?.archived ?? s.archived ?? false,
+    codex: s.codex,
     editedProject: (role === 'director' || role === 'auditor') && s.changes.byFile.some(f => !f.file.startsWith(`handoff/${phase}/`)),
     inRelay: !!found.tagged,
     waitingForOwner: s.waitingForOwner || s.askingOwner,
@@ -159,6 +175,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     turnOpen: s.turnOpen,
     busy: s.busy,
     vscodeChatId: vs?.chatId,
+    vscodeLink: chatLink(vs),
     replyTo: chatIdOf(parseHeader(s.firstPrompt)?.replyTo),
     model: s.model,
     firstAt: s.firstAt,
@@ -171,14 +188,18 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     costUsd: s.costUsd,
     changes: s.changes,
     // Only relay chats are held, so only theirs are listed (owner's answer, B1c).
-    runs: found.tagged ? s.runs.filter(r => shownRun(r, s.lastAt ?? 0)).map(r => ({ ...r, ...estimate(r, history) })) : [],
+    runs: found.tagged ? s.runs.filter(r => shownRun(r, s.lastAt ?? 0, s.interruptedAt)).map(r => ({ ...r, ...estimate(r, history) })) : [],
     wakeup: found.tagged ? s.wakeup : undefined,
   };
 }
 
-/** A run is shown while it goes on, and once stopped until the chat writes again (it has seen the notice by then). */
-function shownRun(r: Run, lastAt: number): boolean {
-  return r.endedAt === undefined || ((r.status === 'stopped' || r.status === 'killed') && lastAt <= r.endedAt + STOPPED_SEEN_MS);
+/**
+ * A run is shown while it goes on, and once stopped until the chat writes again (it has seen the notice by then);
+ * a run the owner's Stop ended is not shown.
+ */
+function shownRun(r: Run, lastAt: number, interruptedAt = -Infinity): boolean {
+  return r.endedAt === undefined
+    || ((r.status === 'stopped' || r.status === 'killed') && r.startedAt > interruptedAt && lastAt <= r.endedAt + STOPPED_SEEN_MS);
 }
 
 /**

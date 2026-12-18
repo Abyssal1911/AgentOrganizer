@@ -4,12 +4,12 @@ import { parseHeader } from './classify';
 const TURN_ENDS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
 const INTERRUPTED = /^\[Request interrupted/;
 
-/** A tag on the first line of a reply's text, such as "[Z2 director]", or ''. */
+/** A tag naming a phase on the first line of a reply's text, such as "[Z2 director]", or ''; the hooks too skip "[director]". */
 export function checkInLine(content: unknown): string {
   for (const c of Array.isArray(content) ? content : []) {
     if (c?.type === 'text') {
       const line = String(c.text ?? '').trimStart().split('\n')[0].trim();
-      if (parseHeader(line)) {
+      if (parseHeader(line)?.phase) {
         return line;
       }
     }
@@ -65,6 +65,12 @@ export class TurnState {
     } else if (TURN_ENDS.has(reason)) {
       this.turnOpen = false;
     }
+    this.mark(at);
+  }
+
+  /** A log that marks its turns itself (Codex's task_started and task_complete). */
+  set(open: boolean, at = NaN): void {
+    this.turnOpen = open;
     this.mark(at);
   }
 
