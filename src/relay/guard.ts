@@ -7,8 +7,8 @@ import { AgentRole } from './phase';
 export const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
-/** Project paths no role writes: the organizer's hooks and texts, and git's own files. */
-const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.git(\/|$)/];
+/** Project paths no role writes: the organizer's hooks and texts, Codex's hooks and settings, and git's own files. */
+const PROTECTED = [/^\.claude\/settings[^/]*\.json$/, /^\.claude\/agent-organizer(\/|$)/, /^\.codex\/(hooks\.json|config\.toml)$/, /^\.git(\/|$)/];
 /** The organizer's state in the scratch folder, which the hooks read, such as the relay stop. */
 const STATE_FILE = /^relay-[\w-]*\.json$/i;
 
@@ -53,6 +53,8 @@ export interface GuardContext {
   handoff: string;
   /** The owner's other project folders, where each role writes as in its own project. */
   projects?: string[];
+  /** Where the call runs, if not the project: a Codex shell command's workdir. */
+  cwd?: string;
 }
 
 /**
@@ -61,8 +63,13 @@ export interface GuardContext {
  */
 export function guard(ctx: GuardContext, toolName: string, input: Record<string, unknown>): string | undefined {
   if (SHELL_TOOLS.has(toolName)) {
-    const git = forbiddenGit(String(input.command ?? ''));
-    return git && `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
+    const command = String(input.command ?? '');
+    const git = forbiddenGit(command);
+    if (git) {
+      return `Blocked by the Agent Organizer: no git ${git}. The owner does that; ask through the director.`;
+    }
+    // A Codex chat writes files with apply_patch, run as a shell command (measured, B2e2).
+    return patchFiles(command).map(f => writeBlock(ctx, path.resolve(ctx.cwd ?? ctx.project, f))).find(Boolean);
   }
   const model = modelBlock(toolName, input);
   if (model) {
@@ -76,26 +83,34 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
   }
   if (WRITE_TOOLS.has(toolName)) {
     const target = String(input.file_path ?? input.notebook_path ?? '');
-    if (!target) {
-      return undefined;
-    }
-    const file = path.resolve(ctx.project, target);
-    if (isInside(file, ctx.project)) {
-      return projectWrite(ctx, file);
-    }
-    if (STATE_FILE.test(path.relative(ctx.scratch, file))) {
-      return `Blocked by the Agent Organizer: no role writes ${path.basename(file)}, the organizer's state.`;
-    }
-    if (isInside(file, ctx.scratch) || isInside(file, ctx.memory)) {
-      return undefined;
-    }
-    // The owner's other project folders count as this one (the owner's decision, B2b); the deepest match wins.
-    const other = (ctx.projects ?? []).filter(p => isInside(file, p)).sort((a, b) => b.length - a.length)[0];
-    return other
-      ? projectWrite({ ...ctx, project: other, handoff: path.join(other, path.relative(ctx.project, ctx.handoff)) }, file)
-      : `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
+    return target ? writeBlock(ctx, path.resolve(ctx.project, target)) : undefined;
   }
   return undefined;
+}
+
+/** The files an apply_patch command adds, updates, deletes or moves to; none for any other command. */
+function patchFiles(command: string): string[] {
+  return command.includes('*** Begin Patch')
+    ? [...command.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/gm)].map(m => m[1])
+    : [];
+}
+
+/** The reason a role may not write this file, or undefined. */
+function writeBlock(ctx: GuardContext, file: string): string | undefined {
+  if (isInside(file, ctx.project)) {
+    return projectWrite(ctx, file);
+  }
+  if (STATE_FILE.test(path.relative(ctx.scratch, file))) {
+    return `Blocked by the Agent Organizer: no role writes ${path.basename(file)}, the organizer's state.`;
+  }
+  if (isInside(file, ctx.scratch) || isInside(file, ctx.memory)) {
+    return undefined;
+  }
+  // The owner's other project folders count as this one (the owner's decision, B2b); the deepest match wins.
+  const other = (ctx.projects ?? []).filter(p => isInside(file, p)).sort((a, b) => b.length - a.length)[0];
+  return other
+    ? projectWrite({ ...ctx, project: other, handoff: path.join(other, path.relative(ctx.project, ctx.handoff)) }, file)
+    : `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
 }
 
 /** The in-project rules for a write inside ctx.project: no role writes a protected file, the director and auditor only their phase's handoff. */

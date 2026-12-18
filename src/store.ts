@@ -64,6 +64,7 @@ export class ProjectStore {
       if (!log || this.codexFiles.get(t.id) !== files) {
         log = new ChatLog(codexSources(t), t.id);
         log.stats.archived = t.archived;
+        log.stats.codex = true;
         this.logs.set(t.id, log);
         this.codexFiles.set(t.id, files);
         changed = true;

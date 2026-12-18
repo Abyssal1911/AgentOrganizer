@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { detect } from '../classify';
+import { codexCwd, codexRows, codexTagRow } from '../codex';
 import { JsonlTail } from '../jsonl';
 import { ChatLog, promptText } from '../transcripts';
 import { checkInLine } from '../turns';
@@ -13,12 +14,14 @@ import { AgentRole, phaseFolder, readProjects, readStop, scratchDir } from './ph
 
 /**
  * The phase relay's hooks, run by Claude Code in the project's VS Code chats
- * (the setup command installs them in .claude/settings.local.json):
+ * (the setup command installs them in .claude/settings.local.json), and by Codex
+ * with the word codex after the mode (in .codex/hooks.json):
  *   pre          PreToolUse: the phase's hard rules (guard.ts) for relay chats.
  *   post         PostToolUse: tells each chat, once, that the relay stopped for the owner.
  *   stop director=<n> developer=<n> auditor=<n>  Stop: a relay chat past its role's
  *                hand-over limit is told to hand over, and again at each further 100k;
- *                first, a relay chat with a background run or timer pending is held awake (hold.ts).
+ *                first, a relay chat with a background run or timer pending is held awake (hold.ts);
+ *                a Codex chat is not: it has no background notice to wait for.
  * A relay chat carries a relay tag in its first message, or checked in with
  * one at the start of a reply; the owner's other chats are left alone.
  */
@@ -30,6 +33,8 @@ export interface HookInput {
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   tool_use_id?: string;
+  /** A Codex chat: its transcript is its rollout. Set from the hook command, not by Codex. */
+  codex?: boolean;
 }
 
 export interface RelayChat {
@@ -51,7 +56,7 @@ const CHAT_TOOLS = /(^|__)(send_message|create_session)$/;
  * The chat's relay role and phase: from the tag in its first message, or the
  * tag it checked in with. Each run reads only what was added since the last.
  */
-export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat | undefined {
+export function relayChat(transcript: string, stateDir = STATE_DIR, codex = false): RelayChat | undefined {
   const scanFile = path.join(stateDir, `scan-${createHash('sha1').update(transcript).digest('hex')}.json`);
   let scan: Scan = { offset: 0, sawPrompt: false };
   try {
@@ -82,7 +87,8 @@ export function relayChat(transcript: string, stateDir = STATE_DIR): RelayChat |
   } catch {
     return undefined;
   }
-  for (const r of new JsonlTail(transcript).parse(text)) {
+  const rows = new JsonlTail(transcript).parse(text);
+  for (const r of codex ? rows.map(codexTagRow) : rows) {
     if (r.isSidechain) {
       continue;
     }
@@ -110,15 +116,17 @@ function guardContext(chat: RelayChat, input: HookInput, project: string): Guard
     phase: chat.phase,
     project,
     scratch: scratchDir(project, phaseFolder(chat.phase)),
-    memory: path.join(path.dirname(input.transcript_path), 'memory'),
+    // A Codex chat has no Claude memory folder; beside its rollout is not one.
+    memory: input.codex ? scratchDir(project, phaseFolder(chat.phase)) : path.join(path.dirname(input.transcript_path), 'memory'),
     handoff: path.join(project, 'handoff', phaseFolder(chat.phase)),
     projects: readProjects(project),
+    cwd: input.codex ? input.cwd : undefined,
   };
 }
 
 /** The reason to block a tool call, or undefined. */
 export function preToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
+  const chat = relayChat(input.transcript_path, stateDir, input.codex);
   if (!chat || !input.tool_name) {
     return undefined;
   }
@@ -132,7 +140,7 @@ export function preToolUse(input: HookInput, project: string, stateDir = STATE_D
 
 /** What the chat is told after a tool call: that the relay stopped (once). */
 export function postToolUse(input: HookInput, project: string, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
+  const chat = relayChat(input.transcript_path, stateDir, input.codex);
   if (!chat) {
     return undefined;
   }
@@ -166,11 +174,13 @@ function stopNotice(chat: RelayChat, input: HookInput, project: string, stateDir
  * was told; back under the limit (summarised, say), the file goes.
  */
 export function stop(input: HookInput, limits: HandoverLimits, stateDir = STATE_DIR): string | undefined {
-  const chat = relayChat(input.transcript_path, stateDir);
+  const chat = relayChat(input.transcript_path, stateDir, input.codex);
   if (!chat) {
     return undefined;
   }
-  const log = new ChatLog(input.transcript_path, input.session_id);
+  const log = input.codex
+    ? new ChatLog([{ file: input.transcript_path, reader: () => codexRows(input.session_id) }], input.session_id)
+    : new ChatLog(input.transcript_path, input.session_id);
   log.update();
   const size = log.stats.contextNow;
   const limit = limitFor(limits, chat.role);
@@ -193,7 +203,7 @@ export function stop(input: HookInput, limits: HandoverLimits, stateDir = STATE_
 
 /** Only relay chats are held; the owner's own chats behave as before (owner's answer, B1c). */
 export async function holdRelayChat(input: HookInput, project: string, opts: HoldOptions = HOLD_WAIT, stateDir = STATE_DIR): Promise<string | undefined> {
-  return relayChat(input.transcript_path, stateDir) ? hold(input, project, opts) : undefined;
+  return relayChat(input.transcript_path, stateDir, input.codex) ? hold(input, project, opts) : undefined;
 }
 
 /** What a chat past the size limit is told: a relay chat hands over itself; any other writes a note for a fresh chat. */
@@ -225,23 +235,30 @@ function main(): void {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', d => { raw += d; });
   process.stdin.on('end', async () => {
-    const [mode, ...args] = process.argv.slice(2);
-    const input = JSON.parse(raw) as HookInput;
+    const [mode, ...rest] = process.argv.slice(2);
+    const codex = rest[0] === 'codex';
+    const args = codex ? rest.slice(1) : rest;
+    const input: HookInput = { ...JSON.parse(raw), codex };
+    // A Codex hook's cwd is the command's workdir; the chat's folder is in its rollout.
+    const project = (codex ? codexCwd(input.transcript_path) : process.env.CLAUDE_PROJECT_DIR) || input.cwd || process.cwd();
     if (mode === 'pre') {
-      const reason = preToolUse(input, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
-      if (reason) {
+      const reason = preToolUse(input, project);
+      if (reason && codex) {
+        // Codex on Windows runs the hook in PowerShell, which turns exit code 2 into 1: the call would go through (B2e2).
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
+      } else if (reason) {
         // Exit code 2 blocks the call and shows the reason to the chat.
         process.stderr.write(reason);
         process.exitCode = 2;
       }
     } else if (mode === 'post') {
-      const reason = postToolUse(input, process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+      const reason = postToolUse(input, project);
       if (reason) {
-        process.stdout.write(JSON.stringify({ decision: 'block', reason }));
+        // In Codex a block would replace the call's output; context is added beside it (B2e2).
+        process.stdout.write(JSON.stringify(codex ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reason } } : { decision: 'block', reason }));
       }
     } else if (mode === 'stop') {
-      const project = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-      const held = await holdRelayChat(input, project);
+      const held = codex ? undefined : await holdRelayChat(input, project);
       const reason = held ? `Agent Organizer: ${held}` : stop(input, limitArgs(args));
       if (reason) {
         process.stdout.write(JSON.stringify({ decision: 'block', reason }));

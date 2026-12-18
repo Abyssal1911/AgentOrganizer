@@ -29,6 +29,8 @@ export interface ChatCard {
   phaseGuessed: boolean;
   overridden: boolean;
   archived: boolean;
+  /** A Codex chat: the card names what the relay cannot enforce there. */
+  codex?: boolean;
   /** A director or auditor changed project files outside its phase's handoff folder (any file, with no phase). */
   editedProject: boolean;
   /** The first message carries a relay tag: the chat is part of a phase relay. */
@@ -165,6 +167,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
     archived: vs?.archived ?? s.archived ?? false,
+    codex: s.codex,
     editedProject: (role === 'director' || role === 'auditor') && s.changes.byFile.some(f => !f.file.startsWith(`handoff/${phase}/`)),
     inRelay: !!found.tagged,
     waitingForOwner: s.waitingForOwner || s.askingOwner,

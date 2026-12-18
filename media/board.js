@@ -2,6 +2,9 @@
 const CACHE_TTL_MS = 5 * 60 * 1000;
 /** The status strip shows chats active within this window. */
 const RECENT_MS = 24 * 3600 * 1000;
+/** What the relay cannot enforce in a Codex chat (B2a probe, B2e2), the owner's accepted limits. */
+const CODEX_LIMITS = 'Codex chat: chats it creates get full access whatever its own setting; a chat it opens in a new folder waits until you press Trust; '
+  + 'the organizer cannot keep its turn open while a background command runs.';
 
 /** @type {any} */
 let state;
@@ -309,6 +312,12 @@ function card(/** @type {any} */ c, /** @type {string} */ number, /** @type {str
   nums.title = `Read from cache ${tokens(c.totals.cacheRead)}, written to cache ${tokens(c.totals.cacheWrite)}, `
     + `fresh input ${tokens(c.totals.input)}, output ${tokens(c.totals.output)}${c.model ? `, ${c.model}` : ''}`;
   box.append(nums);
+
+  if (c.codex && c.inRelay) {
+    const limits = el('div', 'nums muted', CODEX_LIMITS);
+    limits.title = "The relay's other rules hold in Codex chats too.";
+    box.append(limits);
+  }
 
   if (links?.length) {
     const linked = el('div', 'nums muted', `↔ ${links.join(', ')}`);

@@ -76,7 +76,7 @@ test('no role writes the organizer, git or another phase', () => {
     for (const file of [
       '.claude/settings.json', '.claude/settings.local.json', '.claude/agent-organizer/phase-rules.md',
       '.claude/agent-organizer/lib/relay/guard.js', '.git/hooks/pre-commit', '.git/config', 'handoff/Z9/charter.md',
-      'handoff/Z2b/x.md', 'HANDOFF/z1/x.md', '.CLAUDE/Settings.Local.json',
+      'handoff/Z2b/x.md', 'HANDOFF/z1/x.md', '.CLAUDE/Settings.Local.json', '.codex/hooks.json', '.codex/config.toml',
     ]) {
       assert.match(guard({ role, ...base }, 'Write', { file_path: file }) ?? '', /Blocked/, `${role} ${file}`);
     }
@@ -85,6 +85,21 @@ test('no role writes the organizer, git or another phase', () => {
       assert.match(guard({ role, ...base }, 'Edit', { file_path: path.join(base.scratch, file) }) ?? '', /Blocked/, `${role} ${file}`);
     }
   }
+});
+
+test("a Codex chat's apply_patch is checked as a write of each file it names, from the folder the command runs in", () => {
+  const patch = (...lines: string[]) => ({ command: ["apply_patch <<'PATCH'", '*** Begin Patch', ...lines, '*** End Patch', 'PATCH'].join('\n') });
+  const developer = { role: 'developer' as const, ...base };
+  assert.equal(guard(developer, 'Bash', patch('*** Add File: src/a.ts', '+x', '*** Update File: src/b.ts', '@@', '-y', '+z')), undefined);
+  assert.match(guard(developer, 'Bash', patch('*** Update File: src/a.ts', '*** Delete File: .claude/agent-organizer/phase-rules.md')) ?? '', /no role writes/);
+  assert.match(guard(developer, 'Bash', patch('*** Update File: src/a.ts', '*** Move to: .codex/hooks.json')) ?? '', /no role writes/);
+  assert.match(guard(developer, 'Bash', patch('*** Add File: ../elsewhere/x.ts')) ?? '', /outside the project/);
+  assert.match(guard({ ...developer, role: 'director' }, 'Bash', patch('*** Add File: docs/plan.md')) ?? '', /changes nothing in the project/);
+  assert.equal(guard({ ...developer, role: 'director' }, 'Bash', patch('*** Add File: handoff/Z2/notes.md')), undefined);
+  // exec_command's workdir shows only as the hook's cwd (measured, B2e2): the paths resolve against it.
+  const inOrganizer = { ...developer, cwd: path.join(base.project, '.claude', 'agent-organizer') };
+  assert.match(guard(inOrganizer, 'Bash', patch('*** Update File: lib/relay/hooks.js')) ?? '', /no role writes/);
+  assert.equal(guard(developer, 'Bash', { command: 'echo "*** Add File: .git/config"' }), undefined, 'not a patch');
 });
 
 test('a developer creates a chat in this project only as its own successor; the director and auditor are not limited', () => {

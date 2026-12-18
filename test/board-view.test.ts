@@ -65,6 +65,14 @@ test("an archived chat's card shrinks to its name, lines, Open chat and cost; it
   assert.deepEqual(buttons(noChat), ['▸', 'Show reply'], 'the label follows the full card');
 });
 
+test("a Codex relay chat's card says what the organizer cannot enforce there", () => {
+  const texts = (box: FakeElement) => box.text;
+  assert.match(texts(view().run('card(c, "")', { c: card('cx', { codex: true }) })),
+    /Codex chat: chats it creates get full access whatever its own setting; a chat it opens in a new folder waits until you press Trust; the organizer cannot keep its turn open while a background command runs\./);
+  assert.doesNotMatch(texts(view().run('card(c, "")', { c: card('cl') })), /Codex chat/);
+  assert.doesNotMatch(texts(view().run('card(c, "")', { c: card('own', { codex: true, inRelay: false }) })), /Codex chat/, "the owner's own Codex chats are left alone");
+});
+
 /** A phase's relay section with these alerts, one step and a running clock. */
 const phase = (alerts: object[]) => ({ name: 'Z2', costUsd: 1, relay: { charter: { status: 'approved', rounds: 3, file: 'c' }, steps: [{ title: 'Z2 developer: Z2a', sent: 2 }],
   lines: [], caps: { stepsPerRun: 3, stepHours: 3 }, clock: { step: 'Z2a', activeMs: 600000, capMs: 10800000 }, alerts } });

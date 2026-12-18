@@ -133,6 +133,23 @@ export function codexRows(threadId: string): (row: any) => any[] {
   };
 }
 
+/**
+ * A Codex row as the transcript row the relay's hooks read a chat's tag from: the owner's
+ * prompt or the chat's reply text, unbuffered, as each hook run reads only the new lines.
+ */
+export function codexTagRow(r: any): any {
+  const p = r?.payload ?? {};
+  if (r?.type === 'event_msg' && p.type === 'item_completed' && p.item?.type === 'UserMessage') {
+    return { type: 'user', message: { content: texts(p.item.content) } };
+  }
+  return r?.type === 'response_item' && p.type === 'message' && p.role === 'assistant' ? { type: 'assistant', message: { content: texts(p.content) } } : {};
+}
+
+/** The folder a Codex chat runs in, from its log's first line; a command's workdir does not change it. */
+export function codexCwd(file: string): string | undefined {
+  return metaOf(file)?.cwd || undefined;
+}
+
 /** Codex counts cached and written tokens inside input (B2a: 4,393 of 4,393 records). */
 function usageOf(u: any) {
   const cached = u?.cached_input_tokens ?? 0;

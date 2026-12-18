@@ -62,6 +62,8 @@ export interface ChatStats {
   interruptedAt?: number;
   /** Its log was moved to the archive (a Codex chat); VS Code's own flag wins when it has one. */
   archived?: boolean;
+  /** A Codex chat, read from Codex's own log. */
+  codex?: boolean;
 }
 
 interface Call {

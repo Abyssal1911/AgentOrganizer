@@ -117,6 +117,25 @@ test('the hooks join the settings without disturbing the rest', () => {
   assert.deepEqual(withHooks(next, commands), next, 'running the setup again changes nothing');
 });
 
+test("a Codex chat's hooks go in .codex/hooks.json, calling the same script", () => {
+  const project = path.resolve('/work/game');
+  const commands = hookCommands(project, DEFAULT_LIMITS, true);
+  assert.match(commands.pre, /\.claude\/agent-organizer\/lib\/relay\/hooks\.js" pre codex$/);
+  assert.match(commands.post, /hooks\.js" post codex$/);
+  assert.match(commands.stop, /hooks\.js" stop codex director=\d+ developer=\d+ auditor=\d+$/);
+  const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'node lint.js' }] };
+  const next = withHooks({ hooks: { PreToolUse: [mine] } }, commands, true);
+  assert.deepEqual(next.hooks.PreToolUse[0], mine);
+  assert.equal(next.hooks.Stop[0].hooks[0].command, commands.stop);
+  // Codex names the shell and apply_patch Bash, and the agent host's tools by bare name (measured, B2e2).
+  for (const entry of [next.hooks.PreToolUse[1], next.hooks.PostToolUse[0]]) {
+    const matcher = new RegExp(`^(?:${entry.matcher})$`);
+    assert.deepEqual(['Bash', 'send_message', 'create_session', 'mcp__host__create_session', 'exec_command', 'view_image', 'write_stdin'].map(t => matcher.test(t)),
+      [true, true, true, true, false, false, false]);
+  }
+  assert.deepEqual(withHooks(next, commands, true), next, 'running the setup again changes nothing');
+});
+
 test('rules that make the developer wait for the owner are listed', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-setup-'));
   try {
@@ -150,6 +169,10 @@ test('hook health: missing, stale or up to date, against the extension\'s own co
     writeChanges(project, hookLibrary(src, project));
     const current = withHooks({ permissions: { allow: ['Bash(npm test)'] } }, hookCommands(project, DEFAULT_LIMITS));
     writeSettings(current);
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale', 'set up before v0.9.9: no Codex hooks');
+    const codexFile = path.join(project, '.codex', 'hooks.json');
+    fs.mkdirSync(path.dirname(codexFile), { recursive: true });
+    fs.writeFileSync(codexFile, JSON.stringify(withHooks({}, hookCommands(project, DEFAULT_LIMITS, true), true)));
     assert.deepEqual(hookHealth(src, project, DEFAULT_LIMITS), { state: 'ok', text: 'Hooks up to date.' });
 
     // v0.6.0's settings: no PostToolUse hook.
@@ -159,6 +182,9 @@ test('hook health: missing, stale or up to date, against the extension\'s own co
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale');
     writeSettings(current);
     assert.equal(hookHealth(src, project, { ...DEFAULT_LIMITS, director: 120000 }).state, 'stale', 'a hand-over limit changed since setup');
+    fs.writeFileSync(codexFile, JSON.stringify(withHooks({}, hookCommands(project, { ...DEFAULT_LIMITS, director: 120000 }, true), true)));
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale', 'the Codex hooks name an older limit');
+    fs.writeFileSync(codexFile, JSON.stringify(withHooks({}, hookCommands(project, DEFAULT_LIMITS, true), true)));
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'stale', 'the project folders changed since setup');
     writeChanges(project, hookLibrary(src, project, [project]));
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'ok');
