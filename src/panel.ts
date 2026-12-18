@@ -45,7 +45,8 @@ type ViewChange =
 /** Status groups and phases folded ("status:handover", "phase:Z3"), chats removed from the status strip with their last activity then, pinned unsorted chats, oldest pin first, and archived chats whose card the owner expanded. */
 interface BoardView {
   folded: string[];
-  hidden: Record<string, number>;
+  /** A removed chat's last activity and when it was removed; a number alone was saved before 0.9.11. */
+  hidden: Record<string, number | { lastAt: number; at: number }>;
   pinned: string[];
   expanded: string[];
 }
@@ -327,7 +328,7 @@ ${plan.message}
     if (m.type === 'fold' && m.folded) {
       folded.push(m.key);
     } else if (m.type === 'hide' && ids.has(m.id)) {
-      hidden[m.id] = m.lastAt;
+      hidden[m.id] = { lastAt: m.lastAt, at: Date.now() };
     } else if (m.type === 'pin' && m.pinned && ids.has(m.id)) {
       pinned.push(m.id);
     } else if (m.type === 'expand' && m.expanded && ids.has(m.id)) {
@@ -340,7 +341,7 @@ ${plan.message}
 
   private async copyHandover(card: ChatCard): Promise<void> {
     const limit = limitFor(handoverLimits(vscode.workspace.getConfiguration('agentOrganizer')), card.role);
-    await vscode.env.clipboard.writeText(handoverPrompt(card.inRelay, card.contextNow, limit));
+    await vscode.env.clipboard.writeText(handoverPrompt(card.inRelay, card.contextNow, limit, card.role));
     void vscode.window.showInformationMessage(`Hand-over prompt copied. Paste it into "${card.title}".`);
   }
 

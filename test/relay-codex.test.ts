@@ -41,7 +41,7 @@ test("a Codex chat's relay tag is read from its rollout: its first prompt, or th
   const state = path.join(dir, 'state');
   try {
     const developer = rollout(dir, 'a1', dir, '[Z2 director → developer Z2a] reply-to: agent-host-session://ahp-session/abc\nStep Z2a');
-    assert.deepEqual(relayChat(developer, state, true), { role: 'developer', phase: 'Z2' });
+    assert.deepEqual(relayChat(developer, state, true), { role: 'developer', phase: 'Z2', step: 'Z2a' });
     const director = rollout(dir, 'a2', dir, 'You lead the next phase.', ['Which phase?', '[Z2 director]\nPhase Z2 it is.']);
     assert.deepEqual(relayChat(director, state, true), { role: 'director', phase: 'Z2' });
     assert.equal(relayChat(rollout(dir, 'a3', dir, 'Fix the build.'), state, true), undefined);

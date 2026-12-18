@@ -182,6 +182,15 @@ test('a failed TaskStop leaves the run open', () => {
   assert.deepEqual(cardRuns(runs)?.map(r => r.taskId), ['task-t1']);
 });
 
+test("a run killed by the owner's Stop raises no alert; one started after the Stop still does (B1 handover 2)", () => {
+  const { runs, interruptedAt } = logOf([
+    ...launch('t1', 0, suite), prompt('[Request interrupted by user]', 4.5), ended('task-t1', 4.5, 'killed'),
+    ...launch('t2', 4.6, suite), ended('task-t2', 5, 'killed'),
+  ]).stats;
+  const card = buildBoard([chat('a', DEV, { runs, interruptedAt, lastAt: T0 + 5 * MIN })], new Map(), {}, []).phases[0].columns.developer[0];
+  assert.deepEqual(card.runs.map(r => r.taskId), ['task-t2']);
+});
+
 test('the Stop hook holds a relay chat while its run goes on, says when it ends, and stops holding after; other chats are not held', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-hold-'));
   try {

@@ -153,7 +153,7 @@ function chatLink(vs: VsCodeChat | undefined): string | undefined {
 function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefined, history: Completed[]): ChatCard {
   // A tag in the first message places the chat; else the tag it checked in with; else its opening words.
   const opening = detect(s.firstPrompt);
-  const found = opening.tagged || !s.checkIn ? opening : detect(s.checkIn);
+  const found = (opening.tagged && opening.phase) || !s.checkIn ? opening : detect(s.checkIn);
   const role = o?.role ?? found.role;
   const phase = o?.phase || found.phase || (found.step ? phaseOf(found.step) : undefined);
   return {
@@ -188,14 +188,18 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     costUsd: s.costUsd,
     changes: s.changes,
     // Only relay chats are held, so only theirs are listed (owner's answer, B1c).
-    runs: found.tagged ? s.runs.filter(r => shownRun(r, s.lastAt ?? 0)).map(r => ({ ...r, ...estimate(r, history) })) : [],
+    runs: found.tagged ? s.runs.filter(r => shownRun(r, s.lastAt ?? 0, s.interruptedAt)).map(r => ({ ...r, ...estimate(r, history) })) : [],
     wakeup: found.tagged ? s.wakeup : undefined,
   };
 }
 
-/** A run is shown while it goes on, and once stopped until the chat writes again (it has seen the notice by then). */
-function shownRun(r: Run, lastAt: number): boolean {
-  return r.endedAt === undefined || ((r.status === 'stopped' || r.status === 'killed') && lastAt <= r.endedAt + STOPPED_SEEN_MS);
+/**
+ * A run is shown while it goes on, and once stopped until the chat writes again (it has seen the notice by then);
+ * a run the owner's Stop ended is not shown.
+ */
+function shownRun(r: Run, lastAt: number, interruptedAt = -Infinity): boolean {
+  return r.endedAt === undefined
+    || ((r.status === 'stopped' || r.status === 'killed') && r.startedAt > interruptedAt && lastAt <= r.endedAt + STOPPED_SEEN_MS);
 }
 
 /**

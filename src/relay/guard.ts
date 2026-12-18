@@ -1,6 +1,7 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { parseHeader } from '../classify';
+import { headerSteps, parseHeader, stepBase } from '../classify';
 import { isInside } from '../paths';
 import { AgentRole } from './phase';
 
@@ -44,6 +45,8 @@ const FORBIDDEN: { sub: string; name?: string; when?: (args: string[]) => boolea
 export interface GuardContext {
   role: AgentRole;
   phase: string;
+  /** The chat's own step code or auditor number, if it carries one. */
+  step?: string;
   project: string;
   /** Where throwaway copies go, outside the project. */
   scratch: string;
@@ -76,9 +79,8 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     return model;
   }
   if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName)
-    && [ctx.project, ...ctx.projects ?? []].some(p => inProject(p, input.workspace))
-    && !isSuccessor(String(input.prompt ?? ''), ctx.role, ctx.phase)) {
-    return 'Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project outside this one, named in its approved plan, '
+    && !inScratch(ctx, input.workspace) && !isSuccessor(String(input.prompt ?? ''), ctx)) {
+    return `Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project under ${ctx.scratch}, named in its approved plan, `
       + 'or its own successor when it hands over.';
   }
   if (WRITE_TOOLS.has(toolName)) {
@@ -97,8 +99,10 @@ function patchFiles(command: string): string[] {
 
 /** The reason a role may not write this file, or undefined. */
 function writeBlock(ctx: GuardContext, file: string): string | undefined {
-  if (isInside(file, ctx.project)) {
-    return projectWrite(ctx, file);
+  // The owner's other project folders count as this one (the owner's decision, B2b); the deepest match wins, inside this project too.
+  const home = [ctx.project, ...ctx.projects ?? []].filter(p => isInside(file, p)).sort((a, b) => b.length - a.length)[0];
+  if (home !== undefined && isInside(home, ctx.project)) {
+    return projectWrite(inFolder(ctx, home), file);
   }
   if (STATE_FILE.test(path.relative(ctx.scratch, file))) {
     return `Blocked by the Agent Organizer: no role writes ${path.basename(file)}, the organizer's state.`;
@@ -106,11 +110,14 @@ function writeBlock(ctx: GuardContext, file: string): string | undefined {
   if (isInside(file, ctx.scratch) || isInside(file, ctx.memory)) {
     return undefined;
   }
-  // The owner's other project folders count as this one (the owner's decision, B2b); the deepest match wins.
-  const other = (ctx.projects ?? []).filter(p => isInside(file, p)).sort((a, b) => b.length - a.length)[0];
-  return other
-    ? projectWrite({ ...ctx, project: other, handoff: path.join(other, path.relative(ctx.project, ctx.handoff)) }, file)
+  return home !== undefined
+    ? projectWrite(inFolder(ctx, home), file)
     : `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
+}
+
+/** The context for a write in a project folder: its own handoff/<phase>/. */
+function inFolder(ctx: GuardContext, folder: string): GuardContext {
+  return folder === ctx.project ? ctx : { ...ctx, project: folder, handoff: path.join(folder, path.relative(ctx.project, ctx.handoff)) };
 }
 
 /** The in-project rules for a write inside ctx.project: no role writes a protected file, the director and auditor only their phase's handoff. */
@@ -142,22 +149,37 @@ function modelBlock(toolName: string, input: Record<string, unknown>): string | 
   return undefined;
 }
 
-/** True when a prompt hands over to the chat's own successor: its header names the chat's phase, and its role on both sides. */
-export function isSuccessor(prompt: string, role: AgentRole, phase: string): boolean {
+/**
+ * True when a prompt hands over to the chat's own successor: its header names the chat's phase, its role on both
+ * sides, and the chat's own step code or auditor number on both sides ("-quick" aside); a director carries none.
+ */
+export function isSuccessor(prompt: string, chat: { role: AgentRole; phase: string; step?: string }): boolean {
   const header = parseHeader(prompt);
-  return header?.phase === phase && header.from === role && header.to === role;
+  const own = stepBase(chat.step ?? '');
+  return header?.phase.toLowerCase() === chat.phase.toLowerCase() && header.from === chat.role && header.to === chat.role
+    && Object.values(headerSteps(prompt) ?? {}).every(s => stepBase(s ?? '') === own);
 }
 
-/** True when a new chat's workspace is the project: none given, a path or file URI inside it, or the project folder's name. */
-function inProject(project: string, workspace: unknown): boolean {
+/**
+ * True when a new chat's workspace is in the scratch folder, by its real path: a junction, an 8.3 name or \\?\ resolve
+ * to the folder they name, and an admin share stays a share, outside it (measured, B2f). None given is the project.
+ */
+function inScratch(ctx: GuardContext, workspace: unknown): boolean {
   const text = String(workspace ?? '').trim();
-  if (!/[\\/:]/.test(text)) {
-    return !text || text.toLowerCase() === path.basename(project).toLowerCase();
-  }
   try {
-    return isInside(path.resolve(project, text.startsWith('file:') ? fileURLToPath(text) : text), project);
+    return !!text && isInside(realPath(path.resolve(ctx.project, text.startsWith('file:') ? fileURLToPath(text) : text)), realPath(ctx.scratch));
   } catch {
-    return true;
+    return false;
+  }
+}
+
+/** A path with links and short names resolved, through its nearest existing folder for one not made yet. */
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    const parent = path.dirname(file);
+    return parent === file ? file : path.join(realPath(parent), path.basename(file));
   }
 }
 

@@ -167,7 +167,7 @@ function time(/** @type {number} */ at) {
 function statusStrip(/** @type {any} */ board) {
   const now = Date.now();
   const recent = liveCards(board).filter(c => now - (c.lastAt ?? 0) < RECENT_MS);
-  const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden));
+  const cards = recent.filter(c => !hiddenFromStrip(c, state.view.hidden, now));
   const strip = el('div', 'status');
   if (!cards.length) {
     strip.append(el('span', 'muted', recent.length

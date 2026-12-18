@@ -44,6 +44,14 @@ test('a chat removed from the strip stays off it until it does something new', (
   assert.equal(hiddenFromStrip(card('constructor'), hidden), false);
 });
 
+test('a chat removed while working comes back when it turns "Stalled?"; one removed while stalled stays off (B1 Audit 1)', () => {
+  const working = card('a', { turnOpen: true, lastAt: now - STALL_MS - min });
+  assert.equal(hiddenFromStrip(working, { a: { lastAt: working.lastAt, at: now - STALL_MS } }, now), false, 'removed while working, stalled now');
+  assert.equal(hiddenFromStrip(working, { a: { lastAt: working.lastAt, at: now - min } }, now), true, 'removed while already stalled');
+  assert.equal(hiddenFromStrip(card('b', { lastAt: now - STALL_MS - min }), { b: { lastAt: now - STALL_MS - min, at: now - STALL_MS } }, now), true, 'idle, not stalled');
+  assert.equal(hiddenFromStrip(working, { a: working.lastAt! }, now), true, 'saved before 0.9.11: no removal time');
+});
+
 test('the notifier raises one event per new fact, and again when a fact ends and comes back', () => {
   const tracker = new EventTracker();
   const waiting = card('w', { waitingForOwner: true });

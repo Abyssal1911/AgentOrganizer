@@ -76,7 +76,7 @@ test('a director is told to hand over at 150k, a developer and an auditor at 250
     const call = (name: string, first: string, size: number) =>
       stop({ session_id: name, transcript_path: transcript(dir, name, first, size) }, DEFAULT_LIMITS, state);
     assert.equal(call('dir', '[Z2 director]\nYou are the director', 149000), undefined);
-    assert.equal(call('dir', '[Z2 director]\nYou are the director', 160000), handoverPrompt(true, 160000, 150000));
+    assert.equal(call('dir', '[Z2 director]\nYou are the director', 160000), handoverPrompt(true, 160000, 150000, 'director'));
     for (const [name, first] of [['dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a'], ['aud', '[Z2 director → auditor 2] reply-to: x\nAudit 2']]) {
       assert.equal(call(name, first, 240000), undefined, name);
       assert.equal(call(name, first, 260000), handoverPrompt(true, 260000, 250000), name);
@@ -86,6 +86,14 @@ test('a director is told to hand over at 150k, a developer and an auditor at 250
       /read \.claude\/agent-organizer\/<role>\.md, phase-rules\.md and relay-protocol\.md \(an auditor: auditor\.md and phase-rules\.md\)/]) {
       assert.match(handoverPrompt(true, 260000, 250000), step, 'the notice carries the hand-over steps');
     }
+    // The owner opens a director's successor: a chat three creations deep cannot create chats (B2f).
+    const director = handoverPrompt(true, 160000, 150000, 'director');
+    assert.doesNotMatch(director, /create_session/);
+    for (const step of [/handoff\/<phase>\/handover-director-<n>\.md/, /Ask the owner to open your successor/, /"\[<phase> director → owner\]"/,
+      /"\[<phase> director → director\] reply-to: <your link>"/, /read \.claude\/agent-organizer\/director\.md, phase-rules\.md and relay-protocol\.md/, /send nothing more/]) {
+      assert.match(director, step);
+    }
+    assert.equal(handoverPrompt(true, 260000, 250000, 'auditor'), handoverPrompt(true, 260000, 250000), 'developers and auditors keep the notice');
     // After a hold block the flag stays set for the rest of the chain (Audit 1, finding 1): the chat is still told, once.
     const held = { session_id: 'dev2', transcript_path: path.join(dir, 'dev.jsonl'), stop_hook_active: true };
     assert.equal(stop(held, DEFAULT_LIMITS, state), handoverPrompt(true, 260000, 250000));
@@ -185,6 +193,9 @@ test('only a turn that created its own successor is not told to hand over; any o
     assert.match(call('d1', director, '[Z2 director → developer Z2b] reply-to: x\n\nStep Z2b: ...', 260000) ?? '', /past the 150k limit\. Hand over now/);
     assert.match(call('d3', director, '[Z2 director → auditor 5] reply-to: x', 260000) ?? '', /Hand over now/);
     assert.match(call('d4', director, '[Z1 director → director] reply-to: x', 260000) ?? '', /Hand over now/, "another phase's director");
+    // Audit 5, should-fix 1: another step's developer or another auditor is no successor.
+    assert.match(call('v2', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a', '[Z2 developer Z2b → developer Z2b] reply-to: x', 260000) ?? '', /Hand over now/);
+    assert.match(call('a2', '[Z2 director → auditor 2] reply-to: x\nAudit 2', '[Z2 auditor 3 → auditor 3] reply-to: x', 260000) ?? '', /Hand over now/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -243,9 +254,9 @@ test('the hook places chats by both header formats: v0.6.0 (phase only) and with
     const auditor = transcript(dir, 'aud', '[A2 director → auditor 2] reply-to: agent-host-session://ahp-session/abc\nAudit 2.');
     const named = transcript(dir, 'named', '[Sandbox director → developer s1] reply-to: x\nBuild it.');
     assert.deepEqual(relayChat(old, state), { role: 'developer', phase: 'A2' });
-    assert.deepEqual(relayChat(coded, state), { role: 'developer', phase: 'A2' });
-    assert.deepEqual(relayChat(auditor, state), { role: 'auditor', phase: 'A2' });
-    assert.deepEqual(relayChat(named, state), { role: 'developer', phase: 'Sandbox' });
+    assert.deepEqual(relayChat(coded, state), { role: 'developer', phase: 'A2', step: 'A2c' });
+    assert.deepEqual(relayChat(auditor, state), { role: 'auditor', phase: 'A2', step: '2' });
+    assert.deepEqual(relayChat(named, state), { role: 'developer', phase: 'Sandbox', step: 's1' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -285,7 +296,8 @@ test('a stopped relay: the director may not message or create chats, and each ch
     assert.equal(fs.existsSync(stopFile(repo, 'Z2')), false);
     assert.equal(call(director, 'd', 'mcp__host__send_message').pre, undefined);
   } finally {
-    writeStop(repo, 'Z2', undefined);
+    // The stop lives in the scratch folder, agent-organizer/stop-<pid>/Z2 in the temp folder: remove it all.
+    fs.rmSync(path.dirname(path.dirname(stopFile(repo, 'Z2'))), { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

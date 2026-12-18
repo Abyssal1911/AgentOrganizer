@@ -211,6 +211,31 @@ test('the review-rounds alert counts plans and reports only', () => {
   assert.match(sent(reviews).alerts.map(a => a.text).join(), /sent 7 plans and reports; the charter allows 3 review rounds/);
 });
 
+test('the board warns when a charter still mentions a context exemption or a hard cap (B1 handover 2)', () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-draft-'));
+  try {
+    fs.mkdirSync(path.join(project, 'handoff', 'Z2'), { recursive: true });
+    const template = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'charter.md'), 'utf8').replace(/\r\n/g, '\n');
+    const old = template.replace(/^- Context per chat:.*$/m, '- Context per chat: the director may grant a developer a context exemption, up to the hard cap of 500,000 tokens.');
+    assert.notEqual(old, template);
+    const board = buildBoard([chat('dir', '[Z2 director]\nYou are the director.')], new Map(), {});
+    const alerts = (text: string) => {
+      fs.writeFileSync(path.join(project, 'handoff', 'Z2', 'charter.md'), text);
+      return relayViews(board, [], new Map(), phase => readCharter(project, phase), { limits: DEFAULT_LIMITS, noReplyMs: 600000, stepHours: 3, stepsPerRun: 3 })
+        .get('Z2')!.alerts.filter(a => /exemption/.test(a.text));
+    };
+    assert.deepEqual(alerts(template), []);
+    assert.deepEqual(alerts(old).map(a => [a.level, a.text]), [['warn',
+      'The charter still mentions a context exemption or a hard cap. Neither exists any more: every chat hands over at its role\'s limit. Rewrite that line from the template.']]);
+    assert.equal(alerts(old.replace('exemption, up to the hard cap', 'exemption')).length, 1);
+    assert.equal(alerts(`${template}\n<!-- an old hard cap -->\n`).length, 0, 'a comment does not count');
+    assert.equal(alerts(template.replace('## Steps\n', '## Steps\n7. B2f: the board warns when a charter still mentions a context exemption or hard cap.\n')).length, 0,
+      'only the Limits section counts: B2\'s own charter names the fix in its steps');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test('the size alert uses each role\'s hand-over limit', () => {
   const board = buildBoard([chat('dir', '[Z2 director]\nYou are the director.', { contextNow: 160000 }),
     chat('dev', '[Z2 director → developer Z2a] reply-to: x\nStep Z2a', { contextNow: 160000 })], new Map(), {});

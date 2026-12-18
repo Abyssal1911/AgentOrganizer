@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { detect } from '../classify';
+import { detect, headerSteps, parseHeader } from '../classify';
 import { codexCwd, codexRows, codexTagRow } from '../codex';
 import { JsonlTail } from '../jsonl';
 import { ChatLog, promptText } from '../transcripts';
@@ -39,6 +39,8 @@ export interface HookInput {
 export interface RelayChat {
   role: AgentRole;
   phase: string;
+  /** The chat's own step code or auditor number, if it carries one. */
+  step?: string;
 }
 
 /** How far a transcript was searched for its tag, kept between hook runs. */
@@ -55,7 +57,8 @@ const CHAT_TOOLS = /(^|__)(send_message|create_session)$/;
  * tag it checked in with. Each run reads only what was added since the last.
  */
 export function relayChat(transcript: string, stateDir: string, codex = false): RelayChat | undefined {
-  const scanFile = path.join(stateDir, `scan-${createHash('sha1').update(transcript).digest('hex')}.json`);
+  // "scan2": chats saved before 0.9.11 have no step code, which the successor check needs.
+  const scanFile = path.join(stateDir, `scan2-${createHash('sha1').update(transcript).digest('hex')}.json`);
   let scan: Scan = { offset: 0, sawPrompt: false };
   try {
     scan = JSON.parse(fs.readFileSync(scanFile, 'utf8'));
@@ -99,7 +102,9 @@ export function relayChat(transcript: string, stateDir: string, codex = false): 
     }
     const found = tag ? detect(tag) : undefined;
     if (found?.tagged && found.role !== 'other' && found.phase) {
-      scan.chat = { role: found.role, phase: found.phase };
+      const steps = headerSteps(tag);
+      const step = parseHeader(tag)?.to === 'owner' ? steps?.from : steps?.to;
+      scan.chat = { role: found.role, phase: found.phase, ...(step ? { step } : {}) };
       break;
     }
   }
@@ -112,6 +117,7 @@ function guardContext(chat: RelayChat, input: HookInput, project: string): Guard
   return {
     role: chat.role,
     phase: chat.phase,
+    step: chat.step,
     project,
     scratch: scratchDir(project, phaseFolder(chat.phase)),
     // A Codex chat has no Claude memory folder; beside its rollout is not one.
@@ -196,7 +202,7 @@ export function stop(input: HookInput, limits: HandoverLimits, stateDir: string)
   fs.writeFileSync(told, String(step));
   // A turn that created its own successor has handed over already; any other chat it created does not count.
   const turn = log.stats.busy.at(-1)?.from ?? 0;
-  return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn && isSuccessor(m.text, chat.role, chat.phase)) ? undefined : handoverPrompt(true, size, limit);
+  return log.stats.relay.some(m => m.kind === 'create' && m.at >= turn && isSuccessor(m.text, chat)) ? undefined : handoverPrompt(true, size, limit, chat.role);
 }
 
 /** Only relay chats are held; the owner's own chats behave as before (owner's answer, B1c). */
@@ -204,12 +210,22 @@ export async function holdRelayChat(input: HookInput, project: string, opts: Hol
   return relayChat(input.transcript_path, stateDir, input.codex) ? hold(input, project, opts) : undefined;
 }
 
-/** What a chat past the size limit is told: a relay chat hands over itself; any other writes a note for a fresh chat. */
-export function handoverPrompt(inRelay: boolean, size: number, limitTokens: number): string {
+/**
+ * What a chat past the size limit is told: a relay chat hands over itself; any other writes a note for a fresh chat.
+ * The owner opens a director's successor: a chat three creations deep cannot create chats (spawn depth 3, B1).
+ */
+export function handoverPrompt(inRelay: boolean, size: number, limitTokens: number, role?: string): string {
   const where = `This chat is at ${Math.round(size / 1000)}k tokens, past the ${Math.round(limitTokens / 1000)}k limit. `;
+  const note = (who: string) => `${where}Hand over now. 1) Write a handover note as handoff/<phase>/handover-${who}-<n>.md, the next free number: `
+    + 'the state, decisions and why, open items, the exact next action, and the files to read (point to them; do not retell them). ';
+  if (inRelay && role === 'director') {
+    return note('director') + '2) Ask the owner to open your successor (a chat three creations deep cannot create chats): in your own chat, '
+      + 'the line "[<phase> director → owner]", then the prompt to paste into a new chat: "[<phase> director → director] reply-to: <your link>", '
+      + 'then "You continue as the director; read .claude/agent-organizer/director.md, phase-rules.md and relay-protocol.md, then the charter '
+      + 'and <your note>; then tell <each chat you talk to, with its link> your new link". 3) Then end your turn and send nothing more.';
+  }
   return inRelay
-    ? `${where}Hand over now. 1) Write a handover note as handoff/<phase>/handover-<role>-<n>.md, the next free number: `
-      + 'the state, decisions and why, open items, the exact next action, and the files to read (point to them; do not retell them). '
+    ? note('<role>')
       + '2) Create your successor with create_session: your title plus " (2)", " (3)" and so on, relationship "independent", '
       + 'workspace this project folder, worktree false, no model; its prompt starts with "[<phase> <role> → <role>] reply-to: <your link>" '
       + '(your step code after each role, if you carry one), then "You continue as the <role>; read .claude/agent-organizer/<role>.md, '

@@ -2,7 +2,7 @@
   "name": "agent-organizer",
   "displayName": "Agent Organizer",
   "description": "Groups director, developer and auditor chats by phase, shows each chat's token use and status, and sets projects up for phase relays between VS Code chats.",
-  "version": "0.9.10",
+  "version": "0.9.11",
   "publisher": "abyssal1911",
   "private": true,
   "license": "UNLICENSED",

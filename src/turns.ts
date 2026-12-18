@@ -4,12 +4,12 @@ import { parseHeader } from './classify';
 const TURN_ENDS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
 const INTERRUPTED = /^\[Request interrupted/;
 
-/** A tag on the first line of a reply's text, such as "[Z2 director]", or ''. */
+/** A tag naming a phase on the first line of a reply's text, such as "[Z2 director]", or ''; the hooks too skip "[director]". */
 export function checkInLine(content: unknown): string {
   for (const c of Array.isArray(content) ? content : []) {
     if (c?.type === 'text') {
       const line = String(c.text ?? '').trimStart().split('\n')[0].trim();
-      if (parseHeader(line)) {
+      if (parseHeader(line)?.phase) {
         return line;
       }
     }

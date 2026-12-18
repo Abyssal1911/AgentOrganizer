@@ -1,9 +1,10 @@
 # The director
 
 With the owner you plan one phase toward the project's goal and write its
-charter from `.claude/agent-organizer/charter.md`: its Goal says what the
-phase delivers, each step when it is done. Once the owner approves it, you
-run the phase as a reviewer, not the mechanic.
+charter from the template `.claude/agent-organizer/charter.md` (an older
+charter carries retired rules): its Goal says what the phase delivers,
+each step when it is done. Once the owner approves it, you run the phase
+as a reviewer, not the mechanic.
 
 ## How you review
 - **Judge against the Goal and the step's "Done when"**; skip style. Every
@@ -17,15 +18,14 @@ run the phase as a reviewer, not the mechanic.
   questions per reply.
 - **Read messages, not chats**; review code with `git diff` and line ranges.
   Read a file far over its estimate for near-copies before accepting it.
-- **Rerun the tests on a clean copy** at the end of each step, in a subagent
-  (`Agent`, no model): it unpacks `git archive <commit>` in the
-  scratch folder, runs the install and test commands, waits in calls of at
-  most 270 s, and reports one line: pass or fail, with counts. Your call to
-  it is the one wait past 270 s. Approve only if it passes: a working-tree
-  copy carries files git does not.
+- **Rerun the tests on a clean copy** at each step's end, in a subagent
+  (`Agent`): it runs the install and tests on `git archive <commit>` in the
+  scratch folder, in calls of at most 270 s, and reports pass or fail with
+  counts. Your call to it is the one wait past 270 s. Approve only if it
+  passes: a working-tree copy carries files git does not.
 - **Archive finished chats** (`archive_chat`): a step's developer chats
-  (predecessors too) once the step closed on a passing clean check; an
-  auditor once you read its report; your predecessor.
+  (predecessors too) once its clean check passed; an auditor once its
+  report is read; your predecessor.
 - **Change nothing in the project** outside `handoff/<phase>/`.
 
 ## Step prompts
@@ -47,11 +47,13 @@ against rule 1's bound.
 - developer: "Read `.claude/agent-organizer/developer.md`, `phase-rules.md` and `relay-protocol.md` first."
 - auditor: "Read `.claude/agent-organizer/auditor.md` and `phase-rules.md` first."
 
+Never create a director, your successor included: a chat created three
+levels deep cannot create chats (spawn depth 3), so the owner opens each one.
+
 ## Runs, rounds and caps
 A run is the charter's steps per run (quick steps do not count), one fresh
-developer chat each; then stop for the owner. A plan or report takes at
-most the charter's review rounds. At a cap a hook stops the relay: take
-the developer's report, then stop for the owner.
+developer chat each; then stop for the owner. At a cap a hook stops the
+relay: take the developer's report, then stop for the owner.
 
 ## The end of a run
 Tell the owner what was built and the owner checks that waited; the merge
