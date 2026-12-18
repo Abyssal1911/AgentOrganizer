@@ -58,6 +58,12 @@ test('the completion notice ends a run with its status', () => {
   assert.deepEqual(log.stats.runs.map(r => [r.endedAt, r.status]), [[T0 + 10 * MIN, 'completed'], [T0 + 11 * MIN, 'stopped']]);
 });
 
+test('a notice queued before its run registers still ends it (a quick run, as measured in B1k)', () => {
+  const [call, result] = launch('t1', 0, suite);
+  const log = logOf([call, ended('task-t1', 0), result]);
+  assert.deepEqual(log.stats.runs.map(r => [r.endedAt, r.status]), [[T0, 'completed']]);
+});
+
 test('a timer is due at its result time plus its delay, and clears on the first line after that', () => {
   const rows = wakeup('w1', 0, 170, 'PROBE D WOKE');
   assert.deepEqual(logOf(rows).stats.wakeup, { prompt: 'PROBE D WOKE', setAt: T0, due: T0 + 170000 });
