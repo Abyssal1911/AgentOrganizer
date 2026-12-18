@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { ChatCard, openAction, Override } from './board';
 import { detect, phaseName, Role, ROLES } from './classify';
+import { CodexIndex, codexHome } from './codex';
 import { mergeBranch, MergeOffer, mergeProposal, proposalStamp } from './merge';
 import { Notifier } from './notify';
 import { handoverPrompt } from './relay/hooks';
@@ -63,6 +64,7 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
   private mergeOffer?: { key: string; at: number; offer?: MergeOffer };
   private watches = new Map<string, ProjectWatch>();
   private titles: VsCodeTitles;
+  private codex = new CodexIndex(codexHome(os.homedir()));
   private titleMap = new Map<string, VsCodeChat>();
   private titlesAt = 0;
   private readonly poll: NodeJS.Timeout;
@@ -118,8 +120,9 @@ export class OrganizerPanel implements vscode.WebviewViewProvider, vscode.Dispos
     const resumes = this.ctx.globalState.get<Record<string, Record<string, Resume>>>(RESUMES_KEY, {});
     const settings = relaySettings(config);
     let changed = force;
+    const codex = this.codex.read();
     for (const [key, w] of this.watches) {
-      changed = w.update(this.titleMap, overrides, settings, resumes[key] ?? {}, force) || changed;
+      changed = w.update(this.titleMap, overrides, settings, resumes[key] ?? {}, codex, force) || changed;
     }
     if (changed) {
       this.notifier.update([...this.watches.values()].map(w => ({ label: w.project.label, cards: w.cards(), phases: w.board.phases })), settings);

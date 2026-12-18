@@ -68,6 +68,12 @@ export class TurnState {
     this.mark(at);
   }
 
+  /** A log that marks its turns itself (Codex's task_started and task_complete). */
+  set(open: boolean, at = NaN): void {
+    this.turnOpen = open;
+    this.mark(at);
+  }
+
   /** Opens or closes a busy interval when the turn opened or closed at this row. */
   private mark(at: number): void {
     const last = this.busy.at(-1);

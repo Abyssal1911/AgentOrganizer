@@ -1,6 +1,6 @@
 import { editOf, FileEdit } from './edits';
 import { JsonlTail } from './jsonl';
-import { costOf, Usage, zeroUsage } from './pricing';
+import { contextOf, costOf, Usage, zeroUsage } from './pricing';
 import { parseHeader, promptStep, stepBase } from './classify';
 import { RelayLog, RelayMessage } from './relay/messages';
 import { Run, RunLog, Wakeup } from './runs';
@@ -60,19 +60,39 @@ export interface ChatStats {
   wakeup?: Wakeup;
   /** The owner's latest Stop in this chat. */
   interruptedAt?: number;
+  /** Its log was moved to the archive (a Codex chat); VS Code's own flag wins when it has one. */
+  archived?: boolean;
 }
 
 interface Call {
   model: string;
   usage: Usage;
+  /** A subagent's call: counted in tokens and cost only. */
+  folded?: boolean;
+}
+
+/** One log file of a chat. */
+export interface LogSource {
+  file: string;
+  /** Makes a fresh reader that turns the file's rows into transcript rows; Claude Code's need none. */
+  reader?: () => (row: any) => any[];
+  /** A subagent's log: its calls count in the chat's tokens and cost only. */
+  folded?: boolean;
+}
+
+interface Part {
+  source: LogSource;
+  tail: JsonlTail;
+  read: (row: any) => any[];
 }
 
 /**
- * One chat transcript, read incrementally: each update() reads only the bytes
- * appended since the last one.
+ * One chat's transcript, read incrementally: each update() reads only the
+ * bytes appended since the last one. A chat may span several files, read in
+ * order (a Codex chat's segments and subagents).
  */
 export class ChatLog {
-  private tail: JsonlTail;
+  private parts: Part[] = [];
   private calls = new Map<string, Call>();
   private lastCallId?: string;
   private replyCallId?: string;
@@ -84,11 +104,11 @@ export class ChatLog {
   private runs = new RunLog();
   readonly stats: ChatStats;
 
-  constructor(readonly file: string, id: string) {
-    this.tail = new JsonlTail(file);
+  constructor(private readonly sources: string | LogSource[], id: string) {
+    this.openParts();
     this.relay = new RelayLog(id);
     this.stats = {
-      id, file, firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
+      id, file: this.parts[0]?.source.file ?? '', firstPrompt: '', calls: 0, contextNow: 0, contextPeak: 0,
       totals: zeroUsage(), costUsd: 0, lastReply: '', changes: noChanges(),
       relay: [], waitingForOwner: false, wokenWhileWaiting: 0, turnOpen: false, askingOwner: false, checkIn: '', stepStarts: [], busy: [], runs: [],
     };
@@ -96,22 +116,40 @@ export class ChatLog {
 
   /** Returns true when the transcript changed. */
   update(): boolean {
-    const read = this.tail.read();
-    if (!read) {
+    const reads = this.parts.map(p => p.tail.read());
+    if (reads.some(r => r?.reset)) {
+      // A file was rewritten from scratch: read every file again.
+      this.reset();
+      return this.update() || true;
+    }
+    if (!reads.some(r => r)) {
       return false;
     }
-    if (read.reset) {
-      this.reset();
-    }
-    read.rows.forEach(r => this.ingestRow(r));
+    reads.forEach((r, i) => r?.rows.forEach(row => this.ingestRaw(this.parts[i], row)));
     this.summarize();
     return true;
   }
 
-  /** Feeds raw transcript text; a trailing incomplete line waits for more. */
+  /** Feeds raw text of the first file; a trailing incomplete line waits for more. */
   ingest(text: string): void {
-    this.tail.parse(text).forEach(r => this.ingestRow(r));
+    const part = this.parts[0];
+    part.tail.parse(text).forEach(row => this.ingestRaw(part, row));
     this.summarize();
+  }
+
+  private openParts(): void {
+    const sources = typeof this.sources === 'string' ? [{ file: this.sources }] : this.sources;
+    this.parts = sources.map(source => ({ source, tail: new JsonlTail(source.file), read: source.reader?.() ?? (row => [row]) }));
+  }
+
+  private ingestRaw(part: Part, raw: any): void {
+    for (const r of part.read(raw)) {
+      if (!part.source.folded) {
+        this.ingestRow(r);
+      } else if (r.type === 'assistant') {
+        this.ingestAssistant(r.message, NaN, true);
+      }
+    }
   }
 
   private ingestRow(r: any): void {
@@ -143,6 +181,8 @@ export class ChatLog {
       }
       this.relay.user(r.message?.content, promptText(r.message?.content), edit);
       this.turn.user(r.message?.content, promptText(r.message?.content), at);
+    } else if (r.type === 'turn') {
+      this.turn.set(r.open, at);
     } else if (r.type === 'assistant' && r.message?.model !== '<synthetic>') {
       this.relay.assistant(r.message?.content, at);
       this.turn.assistant(r.message, at);
@@ -163,8 +203,19 @@ export class ChatLog {
     }
   }
 
-  private ingestAssistant(m: any, at: number): void {
+  private ingestAssistant(m: any, at: number, folded = false): void {
     if (!m?.id || !m.usage || m.model === '<synthetic>') {
+      return;
+    }
+    const u = m.usage;
+    const usage = {
+      input: u.input_tokens ?? 0,
+      cacheRead: u.cache_read_input_tokens ?? 0,
+      cacheWrite: u.cache_creation_input_tokens ?? 0,
+      output: u.output_tokens ?? 0,
+    };
+    if (folded) {
+      this.calls.set(m.id, { model: m.model, usage, folded });
       return;
     }
     if (!this.calls.has(m.id)) {
@@ -173,17 +224,8 @@ export class ChatLog {
         this.stats.lastCallAt = Math.max(this.stats.lastCallAt ?? sent, sent);
       }
     }
-    const u = m.usage;
     // Lines of one call repeat its usage; the last line has the final output count.
-    this.calls.set(m.id, {
-      model: m.model,
-      usage: {
-        input: u.input_tokens ?? 0,
-        cacheRead: u.cache_read_input_tokens ?? 0,
-        cacheWrite: u.cache_creation_input_tokens ?? 0,
-        output: u.output_tokens ?? 0,
-      },
-    });
+    this.calls.set(m.id, { model: m.model, usage });
     this.lastCallId = m.id;
     this.stats.model = m.model;
     const text = (m.content ?? [])
@@ -201,6 +243,7 @@ export class ChatLog {
 
   /** The file was rewritten from scratch: forget everything read so far. */
   private reset(): void {
+    this.openParts();
     this.calls.clear();
     this.lastCallId = this.replyCallId = this.lastInputAt = undefined;
     this.replyParts = [];
@@ -222,7 +265,7 @@ export class ChatLog {
       totals.cacheWrite += c.usage.cacheWrite;
       totals.output += c.usage.output;
       cost += costOf(c.model, c.usage);
-      peak = Math.max(peak, contextOf(c.usage));
+      peak = c.folded ? peak : Math.max(peak, contextOf(c.usage));
     }
     s.calls = this.calls.size;
     s.totals = totals;
@@ -249,10 +292,6 @@ export class ChatLog {
       byFile,
     };
   }
-}
-
-function contextOf(u: Usage): number {
-  return u.input + u.cacheRead + u.cacheWrite;
 }
 
 /**

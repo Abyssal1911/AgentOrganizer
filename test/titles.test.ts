@@ -88,3 +88,30 @@ test('a malformed peerChats drops only the bad peers; the parent keeps its title
     fs.rmSync(store, { recursive: true, force: true });
   }
 });
+
+test("a Codex chat is found by codex.threadId; a Codex sub-chat through its parent's peerChats and its own folder (B2e1)", () => {
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-titles-'));
+  try {
+    // As measured: the peer entry names the sub-chat's own folder, whose record holds the log's thread id.
+    const subFolder = '01a26f03-1692-7322-9a87-191a372792a6';
+    const uri = `ahp-chat://${SUB}/${Buffer.from(`codex:/${PARENT}`).toString('base64url')}`;
+    folder(store, PARENT, {
+      'codex.threadId': 'main-thread',
+      customTitle: 'B9 director',
+      customTitleSource: 'auto',
+      isArchived: 'true',
+      defaultChatProviderData: JSON.stringify({ sessionId: PARENT, model: { id: '@provider=vscode-proxy:gpt-6.3-astra' } }),
+      peerChats: JSON.stringify([{ uri, isRead: true, providerData: JSON.stringify({ sessionId: subFolder }) }]),
+      [`customChatTitle:${uri}`]: 'Codex sub-chat',
+      [`customChatTitleSource:${uri}`]: 'agent',
+    });
+    folder(store, subFolder, { 'codex.threadId': 'sub-thread', peerChatBacking: uri });
+    const titles = new VsCodeTitles(store).read();
+    assert.deepEqual(titles.get('main-thread'), { title: 'B9 director', titleSource: 'auto', archived: true, chatId: PARENT });
+    assert.deepEqual(titles.get('sub-thread'), { title: 'Codex sub-chat', titleSource: 'agent', archived: false, chatId: SUB, parentId: PARENT });
+    const board = buildBoard([chat('sub-thread', 'Probe')], titles, {});
+    assert.equal(board.unsorted[0].vscodeLink, `${OPEN}${PARENT}?chat=${SUB}`);
+  } finally {
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});

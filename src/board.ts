@@ -164,7 +164,7 @@ function toCard(s: ChatStats, vs: VsCodeChat | undefined, o: Override | undefine
     phase,
     phaseGuessed: false,
     overridden: !!(o?.role || o?.phase),
-    archived: vs?.archived ?? false,
+    archived: vs?.archived ?? s.archived ?? false,
     editedProject: (role === 'director' || role === 'auditor') && s.changes.byFile.some(f => !f.file.startsWith(`handoff/${phase}/`)),
     inRelay: !!found.tagged,
     waitingForOwner: s.waitingForOwner || s.askingOwner,
