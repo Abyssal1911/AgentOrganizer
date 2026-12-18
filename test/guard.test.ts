@@ -39,6 +39,13 @@ test('the usual shell forms of a forbidden git action are blocked', () => {
   }
 });
 
+test('PowerShell wrappers of a forbidden git action are blocked (Audit 2)', () => {
+  for (const command of ['iex "git push"', "Invoke-Expression 'git push origin main'", "Start-Process git -ArgumentList 'push'", 'Start-Process -FilePath git -ArgumentList push']) {
+    assert.ok(forbiddenGit(command), command);
+  }
+  assert.equal(forbiddenGit('iex "git status"'), undefined);
+});
+
 test('what the roles need stays allowed, including the false blocks of v0.6.0', () => {
   for (const command of [
     'git merge --abort', 'git rebase --abort', 'git clean -n', 'git clean -nd', 'git clean --dry-run',

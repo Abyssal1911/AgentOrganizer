@@ -15,12 +15,14 @@ const STATE_FILE = /^relay-[\w-]*\.json$/i;
 
 /** Words that run the command after them: VAR=x, env, sudo, xargs, and shell keywords. */
 const PREFIXES = new Set(['env', 'command', 'builtin', 'exec', 'nohup', 'sudo', 'xargs', 'time', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!']);
-/** Programs that run a command given as text, and the option before it (eval needs none). */
+/** Programs that run a command given as text, and the option before it (eval, iex and Start-Process need none). */
 const WRAPPERS: [RegExp, RegExp | undefined][] = [
   [/^(sh|bash|zsh|dash)$/, /^-[a-z]*c[a-z]*$/],
   [/^cmd$/, /^\/[ck]$/i],
   [/^(powershell|pwsh)$/, /^-c(ommand)?$/i],
   [/^eval$/, undefined],
+  // PowerShell's iex and Start-Process, which Codex chats run on Windows.
+  [/^(iex|invoke-expression|start-process|saps)$/, undefined],
 ];
 /** Git's own options that take the next word as their value. */
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
@@ -220,7 +222,9 @@ export function forbiddenGit(command: string): string | undefined {
 /** The forbidden git action in the command a wrapper such as sh -c runs. */
 function wrapped(words: string[], at: number, flag: RegExp | undefined): string | undefined {
   const start = flag ? words.findIndex((w, k) => k > at && flag.test(w)) : at;
-  return start >= 0 ? forbiddenGit(words.slice(start + 1).join(' ')) : undefined;
+  // Start-Process -FilePath git names the program after an option.
+  const rest = words.slice(start + 1).filter((w, k) => k > 0 || !/^-file(path|name)$/i.test(w));
+  return start >= 0 ? forbiddenGit(rest.join(' ')) : undefined;
 }
 
 function forbiddenGitArgs(args: string[]): string | undefined {
