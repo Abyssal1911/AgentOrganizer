@@ -57,6 +57,8 @@ export interface GuardContext {
   handoff: string;
   /** The model the chat's last reply ran on, read from its transcript for create_session calls only. */
   model?: string;
+  /** The owner's other project folders, where each role writes as in its own project. */
+  projects?: string[];
 }
 
 /** True for the relay's model; older transcripts write it with a dot: claude-opus-5.5. */
@@ -77,7 +79,8 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
   if (model) {
     return model;
   }
-  if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName) && inProject(ctx.project, input.workspace)
+  if (ctx.role === 'developer' && /(^|__)create_session$/.test(toolName)
+    && [ctx.project, ...ctx.projects ?? []].some(p => inProject(p, input.workspace))
     && !isSuccessor(String(input.prompt ?? ''), ctx.role, ctx.phase)) {
     return 'Blocked by the Agent Organizer: a developer creates a chat only in a throwaway project outside this one, named in its approved plan, '
       + 'or its own successor when it hands over.';
@@ -89,21 +92,31 @@ export function guard(ctx: GuardContext, toolName: string, input: Record<string,
     }
     const file = path.resolve(ctx.project, target);
     if (isInside(file, ctx.project)) {
-      if (isProtected(ctx, file)) {
-        return `Blocked by the Agent Organizer: no role writes ${path.relative(ctx.project, file)} (the organizer's hooks and texts, git's files, other phases' handoff).`;
-      }
-      return ctx.role === 'developer' || isInside(file, ctx.handoff)
-        ? undefined
-        : `Blocked by the Agent Organizer: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
+      return projectWrite(ctx, file);
     }
     if (STATE_FILE.test(path.relative(ctx.scratch, file))) {
       return `Blocked by the Agent Organizer: no role writes ${path.basename(file)}, the organizer's state.`;
     }
-    if (!isInside(file, ctx.scratch) && !isInside(file, ctx.memory)) {
-      return `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
+    if (isInside(file, ctx.scratch) || isInside(file, ctx.memory)) {
+      return undefined;
     }
+    // The owner's other project folders count as this one (the owner's decision, B2b); the deepest match wins.
+    const other = (ctx.projects ?? []).filter(p => isInside(file, p)).sort((a, b) => b.length - a.length)[0];
+    return other
+      ? projectWrite({ ...ctx, project: other, handoff: path.join(other, path.relative(ctx.project, ctx.handoff)) }, file)
+      : `Blocked by the Agent Organizer: outside the project, write only under ${ctx.scratch}.`;
   }
   return undefined;
+}
+
+/** The in-project rules for a write inside ctx.project: no role writes a protected file, the director and auditor only their phase's handoff. */
+function projectWrite(ctx: GuardContext, file: string): string | undefined {
+  if (isProtected(ctx, file)) {
+    return `Blocked by the Agent Organizer: no role writes ${path.relative(ctx.project, file)} (the organizer's hooks and texts, git's files, other phases' handoff).`;
+  }
+  return ctx.role === 'developer' || isInside(file, ctx.handoff)
+    ? undefined
+    : `Blocked by the Agent Organizer: the ${ctx.role} changes nothing in the project. Put throwaway files under ${ctx.scratch}.`;
 }
 
 /**

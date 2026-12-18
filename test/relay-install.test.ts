@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { hookCommands, hookHealth, hookLibrary, ruleConflicts, templateChanges, withHooks, writeChanges } from '../src/relay/install';
+import { hookCommands, hookHealth, hookLibrary, ruleConflicts, templateChanges, withHooks, writeChanges, writeProjectLists } from '../src/relay/install';
 import { DEFAULT_LIMITS } from '../src/relay/limits';
 
 const root = path.join(__dirname, '..', '..');
@@ -47,6 +47,47 @@ test('the copied hook script runs on its own inside the project', () => {
     assert.match(run.stderr.toString(), /no git merge/);
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("the copied hooks let a relay chat write in the owner's other project folders, and only there", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-setup-'));
+  const project = path.join(dir, 'tools');
+  const game = path.join(dir, 'game');
+  try {
+    writeChanges(project, hookLibrary(path.join(root, 'out', 'src'), project, [project, game]));
+    const transcript = path.join(project, 't.jsonl');
+    fs.writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: '[T1 director → developer] reply-to: x\nStep T1a' } }) + '\n');
+    const script = hookCommands(project, DEFAULT_LIMITS).pre.match(/"([^"]+)"/)![1];
+    const write = (file: string) => spawnSync(process.execPath, [script, 'pre'], {
+      input: JSON.stringify({ session_id: 's', transcript_path: transcript, tool_name: 'Write', tool_input: { file_path: file } }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: project, TEMP: dir, TMP: dir, TMPDIR: dir },
+    });
+    const inGame = write(path.join(game, 'src', 'a.cs'));
+    assert.equal(inGame.status, 0, inGame.stderr.toString());
+    assert.equal(write(path.join(dir, 'elsewhere', 'a.cs')).status, 2);
+    assert.equal(write(path.join(game, '.git', 'config')).status, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the folder list follows the setting into every set-up project', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-setup-'));
+  const [a, b, plain] = ['a', 'b', 'plain'].map(n => path.join(dir, n));
+  const list = (p: string) => JSON.parse(fs.readFileSync(path.join(p, '.claude/agent-organizer/lib/projects.json'), 'utf8'));
+  try {
+    for (const p of [a, b]) {
+      writeChanges(p, hookLibrary(path.join(root, 'out', 'src'), p, [a, b]));
+    }
+    fs.mkdirSync(plain);
+    // b leaves the setting: it gets the new list too, and the folder that was never set up gets nothing.
+    writeProjectLists([a, plain], [a, b, plain]);
+    assert.deepEqual(list(a), [a, plain]);
+    assert.deepEqual(list(b), [a, plain]);
+    assert.deepEqual(fs.readdirSync(plain), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -118,6 +159,10 @@ test('hook health: missing, stale or up to date, against the extension\'s own co
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale');
     writeSettings(current);
     assert.equal(hookHealth(src, project, { ...DEFAULT_LIMITS, director: 120000 }).state, 'stale', 'a hand-over limit changed since setup');
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'stale', 'the project folders changed since setup');
+    writeChanges(project, hookLibrary(src, project, [project]));
+    assert.equal(hookHealth(src, project, DEFAULT_LIMITS, [project]).state, 'ok');
+    writeChanges(project, hookLibrary(src, project));
 
     fs.appendFileSync(path.join(project, '.claude/agent-organizer/lib/relay/guard.js'), '\n// older copy\n');
     assert.equal(hookHealth(src, project, DEFAULT_LIMITS).state, 'stale');

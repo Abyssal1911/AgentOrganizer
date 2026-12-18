@@ -9,7 +9,7 @@ import { checkInLine } from '../turns';
 import { guard, GuardContext, isSuccessor } from './guard';
 import { hold, HOLD_WAIT, HoldOptions } from './hold';
 import { DEFAULT_LIMITS, HandoverLimits, limitFor, REMIND_TOKENS } from './limits';
-import { AgentRole, phaseFolder, readStop, scratchDir } from './phase';
+import { AgentRole, phaseFolder, readProjects, readStop, scratchDir } from './phase';
 
 /**
  * The phase relay's hooks, run by Claude Code in the project's VS Code chats
@@ -112,6 +112,7 @@ function guardContext(chat: RelayChat, input: HookInput, project: string): Guard
     scratch: scratchDir(project, phaseFolder(chat.phase)),
     memory: path.join(path.dirname(input.transcript_path), 'memory'),
     handoff: path.join(project, 'handoff', phaseFolder(chat.phase)),
+    projects: readProjects(project),
   };
 }
 

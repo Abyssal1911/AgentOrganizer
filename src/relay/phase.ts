@@ -57,3 +57,16 @@ export function writeStop(project: string, phase: string, stop: RelayStop | unde
     fs.writeFileSync(file, JSON.stringify(stop));
   }
 }
+
+/** The owner's project folders, written by the extension into each set-up project for its hooks. */
+export const PROJECTS_FILE = '.claude/agent-organizer/lib/projects.json';
+
+/** The project folders a project's relay chats may write in; none when the file is missing or broken. */
+export function readProjects(project: string): string[] {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(project, PROJECTS_FILE), 'utf8'));
+    return Array.isArray(list) ? list.filter((f): f is string => typeof f === 'string') : [];
+  } catch {
+    return [];
+  }
+}

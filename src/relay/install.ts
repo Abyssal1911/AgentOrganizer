@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { HandoverLimits } from './limits';
+import { PROJECTS_FILE } from './phase';
 
 /**
  * What "Set up project for phase relay" puts into a project, without the UI:
@@ -46,9 +47,10 @@ export function templateChanges(templatesDir: string, project: string, defaults?
 
 /**
  * The hook script and every compiled module it requires, as files under the
- * project's lib folder, laid out as in out/src so the requires still resolve.
+ * project's lib folder, laid out as in out/src so the requires still resolve,
+ * and the owner's project folders, where its relay chats may write.
  */
-export function hookLibrary(srcRoot: string, project: string): FileChange[] {
+export function hookLibrary(srcRoot: string, project: string, folders: string[] = []): FileChange[] {
   const files = new Set<string>();
   const visit = (file: string) => {
     if (files.has(file)) {
@@ -63,7 +65,7 @@ export function hookLibrary(srcRoot: string, project: string): FileChange[] {
   visit(path.join(srcRoot, 'relay', 'hooks.js'));
   const changes = [...files].map(f => change(project, `${LIB_DIR}/${path.relative(srcRoot, f).replace(/\\/g, '/')}`, fs.readFileSync(f, 'utf8')));
   // CommonJS even inside a project whose package.json says "type": "module".
-  changes.push(change(project, `${LIB_DIR}/package.json`, '{ "type": "commonjs" }\n'));
+  changes.push(change(project, `${LIB_DIR}/package.json`, '{ "type": "commonjs" }\n'), projectList(project, folders));
   return changes;
 }
 
@@ -106,7 +108,7 @@ export interface HookHealth {
  * write now. A hook that fails to start lets every call through without a
  * word to the owner, so the board shows this instead.
  */
-export function hookHealth(srcRoot: string, project: string, limits: HandoverLimits): HookHealth {
+export function hookHealth(srcRoot: string, project: string, limits: HandoverLimits, folders: string[] = []): HookHealth {
   if (!fs.existsSync(path.join(project, ORGANIZER_DIR))) {
     return { state: 'none', text: '' };
   }
@@ -120,7 +122,7 @@ export function hookHealth(srcRoot: string, project: string, limits: HandoverLim
   if (!installed || !fs.existsSync(path.join(project, LIB_DIR, 'relay', 'hooks.js'))) {
     return { state: 'missing', text: 'Hooks missing: the relay\'s rules are not enforced. Run "Update relay files".' };
   }
-  const stale = hookLibrary(srcRoot, project).some(c => c.state !== 'same')
+  const stale = hookLibrary(srcRoot, project, folders).some(c => c.state !== 'same')
     || JSON.stringify(withHooks(settings, hookCommands(project, limits))) !== JSON.stringify(settings);
   return stale
     ? { state: 'stale', text: 'Hooks out of date: they run an older version of the organizer\'s rules. Run "Update relay files".' }
@@ -195,6 +197,27 @@ export function ruleFiles(project: string, memoryDir: string): string[] {
     path.join(project, '.claude', 'CLAUDE.md'),
     ...notes,
   ];
+}
+
+/**
+ * Gives every set-up project among the given ones the owner's current folder
+ * list; a project the list just dropped is among them, so its chats lose the
+ * dropped folders too. A failed write shows on the board as stale hooks.
+ */
+export function writeProjectLists(folders: string[], projects: string[]): void {
+  for (const project of new Set(projects)) {
+    if (fs.existsSync(path.join(project, LIB_DIR, 'relay', 'hooks.js'))) {
+      try {
+        writeChanges(project, [projectList(project, folders)]);
+      } catch {
+        // Left to the board's hook check.
+      }
+    }
+  }
+}
+
+function projectList(project: string, folders: string[]): FileChange {
+  return change(project, PROJECTS_FILE, JSON.stringify(folders, null, 2) + '\n');
 }
 
 /** Writes the files, creating folders as needed. */

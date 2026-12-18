@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { handoverLimits } from './limits';
 import { excludeHandoffFromGit } from './phase';
-import { projectSlug } from '../store';
+import { listedProjects, projectSlug } from '../store';
 import { Conflict, FileChange, hookCommands, hookLibrary, ruleConflicts, ruleFiles, SETTINGS_FILE as SETTINGS, templateChanges, withHooks, writeChanges } from './install';
 
 /**
@@ -36,7 +36,8 @@ export async function setUpRelay(ctx: vscode.ExtensionContext, projectsRoot: str
       keep = new Set(edited.map(t => t.file));
     }
   }
-  const files = [...templates, ...hookLibrary(ctx.asAbsolutePath(path.join('out', 'src')), project)]
+  const folders = listedProjects(projectsRoot, config.get<string[]>('projectFolders', [])).map(p => p.path);
+  const files = [...templates, ...hookLibrary(ctx.asAbsolutePath(path.join('out', 'src')), project, folders)]
     .filter(c => c.state !== 'same' && !keep.has(c.file));
   writeChanges(project, files);
   excludeHandoffFromGit(project);

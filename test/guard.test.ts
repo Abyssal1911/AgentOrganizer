@@ -109,6 +109,34 @@ test('a developer creates a chat in this project only as its own successor; the 
   assert.equal(isSuccessor('[Z2 director → developer Z2a] reply-to: x', 'director', 'Z2'), false);
 });
 
+test("a relay chat writes in the owner's other project folders as in its own", () => {
+  const tools = path.resolve('/work/tools');
+  const ctx = (role: GuardContext['role']): GuardContext => ({ role, ...base, projects: [tools] });
+  assert.equal(guard(ctx('developer'), 'Write', { file_path: path.join(tools, 'src/a.ts') }), undefined);
+  assert.match(guard(ctx('developer'), 'Write', { file_path: path.resolve('/work/elsewhere/x.cs') }) ?? '', /outside the project/);
+  for (const role of ['developer', 'director', 'auditor'] as const) {
+    for (const file of ['.claude/settings.local.json', '.claude/agent-organizer/lib/x.js', '.git/config', 'handoff/Z1/x.md']) {
+      assert.match(guard(ctx(role), 'Write', { file_path: path.join(tools, file) }) ?? '', /no role writes/, `${role} ${file}`);
+    }
+  }
+  for (const role of ['director', 'auditor'] as const) {
+    assert.match(guard(ctx(role), 'Edit', { file_path: path.join(tools, 'docs/a.md') }) ?? '', /changes nothing in the project/, role);
+    assert.equal(guard(ctx(role), 'Write', { file_path: path.join(tools, 'handoff/Z2/notes.md') }), undefined, role);
+  }
+  // A listed folder that holds the memory folder: memory stays the director's, the rest of the folder does not.
+  const home = { role: 'director' as const, ...base, projects: [path.resolve('/home')] };
+  assert.equal(guard(home, 'Write', { file_path: path.join(base.memory, 'z2.md') }), undefined);
+  assert.ok(guard(home, 'Write', { file_path: path.resolve('/home/x.md') }));
+  // Regression guards: the git rules read the command, wherever it runs.
+  for (const command of ['cd /work/tools && git push', 'git -C /work/tools reset --hard', 'git -C /work/tools branch -D z1']) {
+    assert.ok(guard(ctx('developer'), 'Bash', { command }), command);
+  }
+  // A chat a developer opens in another project is a real chat in a real project.
+  for (const workspace of [tools, 'tools', pathToFileURL(path.join(tools, 'src')).href]) {
+    assert.match(guard(ctx('developer'), 'mcp__host__create_session', { prompt: 'Probe.', workspace }) ?? '', /throwaway project/, workspace);
+  }
+});
+
 test('every chat and subagent a relay chat starts runs on Opus 5.5', () => {
   for (const role of ['developer', 'director', 'auditor'] as const) {
     const ctx = { role, ...base };

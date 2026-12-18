@@ -2,7 +2,7 @@
   "name": "agent-organizer",
   "displayName": "Agent Organizer",
   "description": "Groups director, developer and auditor chats by phase, shows each chat's token use and status, and sets projects up for phase relays between VS Code chats.",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "publisher": "abyssal1911",
   "private": true,
   "license": "UNLICENSED",
@@ -64,7 +64,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Project folders the Agent Organizer shows, one path per item (for example `C:\\Users\\you\\Projects\\Game`). Only these appear in the project list."
+          "markdownDescription": "Project folders the Agent Organizer shows, one path per item (for example `C:\\Users\\you\\Projects\\Game`). Only these appear in the project list. Relay chats may change files in any of these folders under their role's rules."
         },
         "agentOrganizer.warnTokens": {
           "type": "number",
